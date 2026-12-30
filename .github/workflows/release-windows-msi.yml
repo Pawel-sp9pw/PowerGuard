@@ -21,7 +21,7 @@ jobs:
       - name: Bundle standalone executable
         shell: pwsh
         run: |
-          python -m pip install pyinstaller==6.12.0
+          python -m pip install pyinstaller==6.12.0 hidapi==0.15.0
           if ($LASTEXITCODE) { throw "Dependency installation failed" }
           python -m PyInstaller --clean --noconfirm --onefile --name PowerGuard windows_entry.py
           if ($LASTEXITCODE) { throw "Packaging failed" }
@@ -31,7 +31,7 @@ jobs:
           dotnet tool install --tool-path "$env:RUNNER_TEMP/wix" wix --version 5.0.2
           if ($LASTEXITCODE) { throw "WiX install failed" }
           New-Item -ItemType Directory -Force artifacts | Out-Null
-          & "$env:RUNNER_TEMP/wix/wix.exe" build install/windows/PowerGuard.wxs -arch x64 -b dist -o artifacts/PowerGuard-0.1.0-alpha.2-win-x64.msi
+          & "$env:RUNNER_TEMP/wix/wix.exe" build install/windows/PowerGuard.wxs -arch x64 -b dist -o artifacts/PowerGuard-0.1.0-alpha.3-win-x64.msi
           if ($LASTEXITCODE) { throw "MSI build failed" }
       - name: Test MSI installation and simulated monitoring
         shell: pwsh
@@ -42,6 +42,12 @@ jobs:
           $exe = Join-Path $env:ProgramFiles "PowerGuard/PowerGuard.exe"
           $process = $null
           try {
+            $inventory = Join-Path $env:RUNNER_TEMP 'hid-inventory.json'
+            $probe = Start-Process $exe -ArgumentList '--list-usb' -RedirectStandardOutput $inventory -PassThru -Wait
+            if ($probe.ExitCode -ne 0) { throw 'Bundled HID enumeration failed' }
+            $json = Get-Content $inventory -Raw
+            if (!$json.Trim().StartsWith('[')) { throw 'Invalid HID inventory output' }
+            $null = ConvertFrom-Json -InputObject $json
             $data = Join-Path $env:RUNNER_TEMP "powerguard-smoke"
             $process = Start-Process $exe -ArgumentList "--simulate --port 18080 --data `"$data`"" -PassThru
             $ok = $false
@@ -89,4 +95,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create v0.1.0-alpha.2 artifacts/*.msi artifacts/SHA256SUMS.txt --target "$GITHUB_SHA" --prerelease --title "PowerGuard v0.1.0-alpha.2" --notes "Windows x64 standalone MSI, bundled Python, manual launch from Start menu. Unsigned alpha; no direct USB driver, native Windows service or automated shutdown. External NUT server required for real measurements. Close PowerGuard before installing a newer MSI. CI verifies install, simulated HTTP status and uninstall."
+          gh release create v0.1.0-alpha.3 artifacts/*.msi artifacts/SHA256SUMS.txt --target "$GITHUB_SHA" --prerelease --title "PowerGuard v0.1.0-alpha.3" --notes "Windows x64 standalone MSI, bundled Python, manual launch from Start menu. Unsigned alpha; experimental native USB MegaTec Q1 monitoring (MEC/Fabula and Cypress); no physical hardware validated, native Windows service or automated shutdown. NUT remains optional. Close PowerGuard before installing a newer MSI. CI verifies install, HID enumeration, simulated HTTP status and uninstall."

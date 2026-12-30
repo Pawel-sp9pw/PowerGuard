@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="PowerGuard" Manufacturer="PowerGuard" Version="0.1.2"
+  <Package Name="PowerGuard" Manufacturer="PowerGuard" Version="0.1.3"
            UpgradeCode="8E488E7E-6D22-4BB6-983D-0A9CC7BA8C38" Scope="perMachine">
     <MajorUpgrade DowngradeErrorMessage="A newer PowerGuard version is already installed." />
     <MediaTemplate EmbedCab="yes" />

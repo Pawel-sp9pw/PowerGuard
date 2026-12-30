@@ -11,7 +11,9 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "0.1.0-alpha.2"
+from providers.usb_megatec import inventory, read_usb, parse_usb_id
+
+VERSION = "0.1.0-alpha.3"
 
 def read_nut(host, port, name):
     if not name or not all(c.isalnum() or c in "_-" for c in name):
@@ -34,6 +36,8 @@ def read_nut(host, port, name):
 
 def classify(values):
     flags = set(values.get("ups.status", "").split())
+    if flags.intersection({"CAL", "FSD", "FAULT", "OFF"}):
+        return "unknown"
     if "OB" in flags and "OL" not in flags:
         return "battery"
     if "OL" in flags and "OB" not in flags:
@@ -42,7 +46,10 @@ def classify(values):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--data", required=True)
+    parser.add_argument("--data")
+    parser.add_argument("--source", choices=("nut","usb"), default="usb" if os.name == "nt" else "nut")
+    parser.add_argument("--usb-id", type=parse_usb_id)
+    parser.add_argument("--list-usb", action="store_true")
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--nut-host", default="127.0.0.1")
@@ -50,21 +57,29 @@ def main():
     parser.add_argument("--ups", default="lupus")
     parser.add_argument("--simulate", action="store_true")
     args = parser.parse_args()
+    if args.list_usb:
+        print(json.dumps(inventory(), ensure_ascii=True))
+        return
+    if not args.data:
+        parser.error("--data is required unless --list-usb is used")
+    source = "simulator" if args.simulate else args.source
     directory = Path(args.data)
     directory.mkdir(parents=True, exist_ok=True)
     db = directory / "history.db"
     with sqlite3.connect(db) as con:
         con.execute("CREATE TABLE IF NOT EXISTS samples (ts INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
     lock = threading.Lock()
-    current = {"state":"unknown","source":"simulator" if args.simulate else "nut","timestamp":0}
+    current = {"state":"unknown","source":source,"timestamp":0}
     def poll():
         while True:
             try:
-                values = {"ups.status":"OL"} if args.simulate else read_nut(args.nut_host,args.nut_port,args.ups)
+                values = ({"ups.status":"OL"} if args.simulate else
+                          read_usb(args.usb_id) if args.source == "usb" else
+                          read_nut(args.nut_host,args.nut_port,args.ups))
                 sample = {"state":classify(values),"values":values}
-            except (OSError, ValueError) as exc:
+            except (OSError, ValueError, RuntimeError) as exc:
                 sample = {"state":"unknown","error":str(exc)}
-            sample.update(timestamp=int(time.time()),source="simulator" if args.simulate else "nut")
+            sample.update(timestamp=int(time.time()),source=source)
             with lock:
                 current.clear()
                 current.update(sample)
@@ -80,6 +95,8 @@ def main():
             if self.path == "/api/v1/status":
                 with lock:
                     result = dict(current)
+                if time.time() - result.get("timestamp", 0) > 20:
+                    result = {"state":"unknown","source":source,"timestamp":0,"error":"No fresh UPS data"}
             elif self.path == "/api/v1/history":
                 with sqlite3.connect(db) as con:
                     result = [json.loads(row[0]) for row in con.execute("SELECT payload FROM samples ORDER BY ts DESC LIMIT 720")]
@@ -87,7 +104,7 @@ def main():
                 self.send_response(200)
                 self.send_header("Content-Type","text/html; charset=utf-8")
                 self.end_headers()
-                self.wfile.write(b"""<!doctype html><meta charset=utf-8><title>PowerGuard</title><h1>PowerGuard alpha</h1><p>Read-only monitoring</p><pre id=s>Loading</pre><script>async function refresh(){try{let r=await fetch('/api/v1/status');document.getElementById('s').textContent=JSON.stringify(await r.json(),null,2)}catch(e){document.getElementById('s').textContent='Unavailable'}}refresh();setInterval(refresh,5000)</script>""")
+                self.wfile.write(b"""<!doctype html><meta charset=utf-8><title>PowerGuard</title><h1>PowerGuard alpha</h1><p>Read-only monitoring. USB is the default on Windows. Stop UPSilon before connecting.</p><pre id=s>Loading</pre><script>async function refresh(){try{let r=await fetch('/api/v1/status');document.getElementById('s').textContent=JSON.stringify(await r.json(),null,2)}catch(e){document.getElementById('s').textContent='Unavailable'}}refresh();setInterval(refresh,5000)</script>""")
                 return
             else:
                 self.send_error(404)
