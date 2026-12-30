@@ -1,14 +1,16 @@
 # PiMox central server (ARM64) — alpha.6
 
-Run on a 64-bit PiMox host (aarch64), not inside a container. Choose a trusted Debian ARM64 LXC template already available on storage. The script does not silently download unverified third-party OS images. Use a permanent unused IP and CTID, with your storage and bridge. Do not add this ARM64 container to a cross-architecture HA migration group.
+Run on a 64-bit PiMox host (aarch64), not inside a container. Choose a trusted Debian ARM64 LXC template already available on storage. The script does not silently download unverified third-party OS images. Use an unused CTID, with your storage and bridge. The host creation script on main supports DHCP and a DHCP reservation; with a changing IP, prefer a resolvable permanent DNS name for the certificate. Do not add this ARM64 container to a cross-architecture HA migration group.
 
 Example only:
 ```bash
 git clone https://github.com/Pawel-sp9pw/PowerGuard.git
 cd PowerGuard
-git checkout v0.1.0-alpha.6
-bash install/lxc/create.sh 220 local:vztmpl/debian-arm64.tar.xz local-lvm vmbr0 192.168.88.30/24 192.168.88.1 v0.1.0-alpha.6
+git checkout main
+bash install/lxc/create.sh 220 local:vztmpl/debian-bookworm-20231124_arm64.tar.xz local vmbr0 dhcp - v0.1.0-alpha.6
 ```
+
+The ARM64 DHCP path creates the CT without network settings first, then configures networking in the guest and attaches the DHCP interface. The assigned IPv4 and MAC are printed. Reserve that IPv4 on the DHCP server, or pass an optional eighth argument with a stable DNS name that already resolves to the container when the service is installed. No modifications are made to the original template or host networking.
 
 Installer generates a unique admin password (displayed once), certificate and private key locally. Save password securely. Dashboard HTTPS port 8443; trust/verify the generated certificate out of band before entering credentials. Keep access restricted to management LAN/VPN; do not expose to Internet. No Docker or privileged LXC required. Old PiMox versions may require a compatible Debian template.
 
