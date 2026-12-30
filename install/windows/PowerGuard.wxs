@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="PowerGuard" Manufacturer="PowerGuard" Version="0.1.3"
+  <Package Name="PowerGuard" Manufacturer="PowerGuard" Version="0.1.4"
            UpgradeCode="8E488E7E-6D22-4BB6-983D-0A9CC7BA8C38" Scope="perMachine">
     <MajorUpgrade DowngradeErrorMessage="A newer PowerGuard version is already installed." />
     <MediaTemplate EmbedCab="yes" />
@@ -11,6 +11,12 @@
             <Shortcut Id="LaunchPowerGuard" Directory="ProgramMenuFolder"
                       Name="PowerGuard" Advertise="yes" WorkingDirectory="INSTALLFOLDER" />
           </File>
+          <ServiceInstall Id="InstallPowerGuardService" Name="PowerGuard" DisplayName="PowerGuard"
+                          Description="UPS monitoring and local web dashboard"
+                          Type="ownProcess" Start="auto" ErrorControl="normal"
+                          Account="NT AUTHORITY\LocalService" Arguments="--service" Vital="yes" />
+          <ServiceControl Id="ControlPowerGuardService" Name="PowerGuard"
+                          Start="install" Stop="both" Remove="uninstall" Wait="yes" />
         </Component>
       </Directory>
     </StandardDirectory>

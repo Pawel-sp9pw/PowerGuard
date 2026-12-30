@@ -13,7 +13,7 @@ from pathlib import Path
 
 from providers.usb_megatec import inventory, read_usb, parse_usb_id
 
-VERSION = "0.1.0-alpha.3"
+VERSION = "0.1.0-alpha.4"
 
 def read_nut(host, port, name):
     if not name or not all(c.isalnum() or c in "_-" for c in name):
@@ -44,7 +44,7 @@ def classify(values):
         return "online"
     return "unknown"
 
-def main():
+def main(argv=None, stop_event=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--data")
     parser.add_argument("--source", choices=("nut","usb"), default="usb" if os.name == "nt" else "nut")
@@ -56,7 +56,7 @@ def main():
     parser.add_argument("--nut-port", type=int, default=3493)
     parser.add_argument("--ups", default="lupus")
     parser.add_argument("--simulate", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.list_usb:
         print(json.dumps(inventory(), ensure_ascii=True))
         return
@@ -70,8 +70,9 @@ def main():
         con.execute("CREATE TABLE IF NOT EXISTS samples (ts INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
     lock = threading.Lock()
     current = {"state":"unknown","source":source,"timestamp":0}
+    stop_event = stop_event or threading.Event()
     def poll():
-        while True:
+        while not stop_event.is_set():
             try:
                 values = ({"ups.status":"OL"} if args.simulate else
                           read_usb(args.usb_id) if args.source == "usb" else
@@ -88,8 +89,9 @@ def main():
                     con.execute("INSERT OR REPLACE INTO samples VALUES (?,?)",(sample["timestamp"],json.dumps(sample)))
                     con.execute("DELETE FROM samples WHERE ts < ?",(sample["timestamp"]-30*86400,))
             except sqlite3.Error as exc:
-                print("History error:",exc,flush=True)
-            time.sleep(5)
+                import logging
+                logging.exception("History write failed")
+            stop_event.wait(5)
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path == "/api/v1/status":
@@ -116,8 +118,16 @@ def main():
             self.send_header("Content-Length",str(len(body)))
             self.end_headers()
             self.wfile.write(body)
-    threading.Thread(target=poll,daemon=True).start()
-    ThreadingHTTPServer((args.bind,args.port),Handler).serve_forever()
+    with ThreadingHTTPServer((args.bind,args.port),Handler) as httpd:
+        httpd.timeout = 0.5
+        worker = threading.Thread(target=poll,daemon=True)
+        worker.start()
+        try:
+            while not stop_event.is_set():
+                httpd.handle_request()
+        finally:
+            stop_event.set()
+            worker.join(timeout=5)
 
 if __name__ == "__main__":
     main()

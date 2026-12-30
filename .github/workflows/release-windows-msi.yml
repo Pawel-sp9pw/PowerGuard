@@ -21,9 +21,9 @@ jobs:
       - name: Bundle standalone executable
         shell: pwsh
         run: |
-          python -m pip install pyinstaller==6.12.0 hidapi==0.15.0
+          python -m pip install pyinstaller==6.12.0 hidapi==0.15.0 pywin32==310
           if ($LASTEXITCODE) { throw "Dependency installation failed" }
-          python -m PyInstaller --clean --noconfirm --onefile --name PowerGuard windows_entry.py
+          python -m PyInstaller --clean --noconfirm --onefile --hidden-import win32timezone --name PowerGuard windows_entry.py
           if ($LASTEXITCODE) { throw "Packaging failed" }
       - name: Build MSI
         shell: pwsh
@@ -31,7 +31,7 @@ jobs:
           dotnet tool install --tool-path "$env:RUNNER_TEMP/wix" wix --version 5.0.2
           if ($LASTEXITCODE) { throw "WiX install failed" }
           New-Item -ItemType Directory -Force artifacts | Out-Null
-          & "$env:RUNNER_TEMP/wix/wix.exe" build install/windows/PowerGuard.wxs -arch x64 -b dist -o artifacts/PowerGuard-0.1.0-alpha.3-win-x64.msi
+          & "$env:RUNNER_TEMP/wix/wix.exe" build install/windows/PowerGuard.wxs -arch x64 -b dist -o artifacts/PowerGuard-0.1.0-alpha.4-win-x64.msi
           if ($LASTEXITCODE) { throw "MSI build failed" }
       - name: Test MSI installation and simulated monitoring
         shell: pwsh
@@ -42,6 +42,23 @@ jobs:
           $exe = Join-Path $env:ProgramFiles "PowerGuard/PowerGuard.exe"
           $process = $null
           try {
+            $svc = Get-Service PowerGuard -ErrorAction Stop
+            if ($svc.Status -ne 'Running') { throw 'MSI did not start PowerGuard service' }
+            $config = Get-CimInstance Win32_Service -Filter "Name='PowerGuard'"
+            if ($config.StartMode -ne 'Auto') { throw 'Service is not configured for automatic start' }
+            $ready = $false
+            for ($i=0; $i -lt 30; $i++) {
+              try {
+                $sample = Invoke-RestMethod http://127.0.0.1:8080/api/v1/status -TimeoutSec 2
+                if ($sample.source -eq 'usb' -and $sample.timestamp -gt 0) { $ready = $true; break }
+              } catch {}
+              Start-Sleep -Seconds 1
+            }
+            if (!$ready) { throw 'Installed service did not expose fresh status on port 8080' }
+            Stop-Service PowerGuard -ErrorAction Stop
+            if ((Get-Service PowerGuard).Status -ne 'Stopped') { throw 'Service did not stop' }
+            Start-Service PowerGuard -ErrorAction Stop
+            if ((Get-Service PowerGuard).Status -ne 'Running') { throw 'Service did not restart' }
             $inventory = Join-Path $env:RUNNER_TEMP 'hid-inventory.json'
             $probe = Start-Process $exe -ArgumentList '--list-usb' -RedirectStandardOutput $inventory -PassThru -Wait
             if ($probe.ExitCode -ne 0) { throw 'Bundled HID enumeration failed' }
@@ -65,6 +82,7 @@ jobs:
             if ($process) { taskkill.exe /PID $process.Id /T /F | Out-Null }
             $remove = Start-Process msiexec.exe -ArgumentList "/x `"$msi`" /qn /norestart" -Wait -PassThru
             if ($remove.ExitCode -ne 0) { throw "Uninstall failed: $($remove.ExitCode)" }
+            if (Get-Service PowerGuard -ErrorAction SilentlyContinue) { throw "Service still registered after uninstall" }
           }
       - name: Compute checksum
         shell: pwsh
@@ -95,4 +113,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create v0.1.0-alpha.3 artifacts/*.msi artifacts/SHA256SUMS.txt --target "$GITHUB_SHA" --prerelease --title "PowerGuard v0.1.0-alpha.3" --notes "Windows x64 standalone MSI, bundled Python, manual launch from Start menu. Unsigned alpha; experimental native USB MegaTec Q1 monitoring (MEC/Fabula and Cypress); no physical hardware validated, native Windows service or automated shutdown. NUT remains optional. Close PowerGuard before installing a newer MSI. CI verifies install, HID enumeration, simulated HTTP status and uninstall."
+          gh release create v0.1.0-alpha.4 artifacts/*.msi artifacts/SHA256SUMS.txt --target "$GITHUB_SHA" --prerelease --title "PowerGuard v0.1.0-alpha.4" --notes "Windows x64 MSI now installs and starts a native auto-start PowerGuard Windows service. Start menu opens the dashboard. CI verifies service registration, HTTP readiness, stop/start and uninstall, HID enumeration and simulation. Experimental MegaTec USB, not tested with physical Lupus hardware. No automated shutdown. Unsigned alpha. Service uses LocalService and separate service-profile history. Close older manually running PowerGuard before upgrading."

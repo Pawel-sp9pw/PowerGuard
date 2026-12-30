@@ -1,12 +1,12 @@
-# PowerGuard — v0.1.0-alpha.3
+# PowerGuard — v0.1.0-alpha.4
 
 Experimental cross-platform monitoring foundation. **No automatic shutdown or HA orchestration yet.** A reference UPS is not a measurement of other batteries. Windows defaults to experimental native USB MegaTec Q1; Linux defaults to NUT. Simulator only reports synthetic online status.
 
 ## Windows x64 MSI
-Download the MSI and SHA256SUMS.txt from [Releases](https://github.com/Pawel-sp9pw/PowerGuard/releases). Verify SHA-256, then install. No separate Python or Git required. Launch PowerGuard from the Start menu; leave its console running and open http://127.0.0.1:8080. Default data: `%LOCALAPPDATA%\\PowerGuard\\data`. For simulation run `& "$env:ProgramFiles\\PowerGuard\\PowerGuard.exe" --simulate` in PowerShell instead. Close the console before installing a newer MSI; the per-user history remains. This unsigned alpha MSI is manual-start only, not a Windows service or automatic updater. HIDAPI is bundled; no separate NUT server required for supported USB devices. Do not run simultaneously with the legacy scheduled-task installation.
+Download the new MSI and SHA256SUMS.txt from [Releases](https://github.com/Pawel-sp9pw/PowerGuard/releases). Verify SHA-256. Close any previously launched PowerGuard console and stop the old scheduled task if you installed from source. Install as administrator. The MSI registers **PowerGuard** as a native auto-start Windows service and starts it immediately. Open http://127.0.0.1:8080 or use the Start menu shortcut (opens the browser). No separate Python or Git required. Check the service with `Get-Service PowerGuard`. The service runs under the restricted LocalService account; its history and rotating log are stored under that account's LocalAppData\PowerGuard\service (normally C:\Windows\ServiceProfiles\LocalService\AppData\Local\PowerGuard\service). Old manually collected history remains in the interactive user's LocalAppData and is not automatically migrated. Future MSI upgrades retain the service history. For interactive diagnostics, stop the service first from an elevated PowerShell. MSI is unsigned; USB compatibility depends on the device and its permissions.
 
 ## USB diagnostics (Windows)
-Stop UPSilon 2000, including its background monitoring service, before starting PowerGuard. Do not remove the Windows USB driver.
+Stop UPSilon 2000, including its background monitoring service, before starting PowerGuard. Stop the PowerGuard service before opening the same USB device manually, then restart it after diagnostics. Do not remove the Windows USB driver.
 From PowerShell:
 ```powershell
 & "$env:ProgramFiles\PowerGuard\PowerGuard.exe" --list-usb

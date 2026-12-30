@@ -1,11 +1,19 @@
-"""Standalone Windows launcher. Runs as the current user, not as a service."""
+"""Windows desktop launcher, diagnostic console and SCM entry point."""
 import os
 import sys
+import webbrowser
 from pathlib import Path
 from powerguard import main
 
 if __name__ == "__main__":
-    if not any(arg == "--data" or arg.startswith("--data=") for arg in sys.argv[1:]):
-        directory = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "PowerGuard" / "data"
-        sys.argv.extend(["--data", str(directory)])
-    main()
+    args = sys.argv[1:]
+    if args == ["--service"]:
+        from windows_service import dispatch
+        dispatch()
+    elif not args:
+        webbrowser.open("http://127.0.0.1:8080")
+    else:
+        if not any(arg == "--data" or arg.startswith("--data=") for arg in args):
+            directory = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "PowerGuard" / "data"
+            args.extend(["--data", str(directory)])
+        main(args)
