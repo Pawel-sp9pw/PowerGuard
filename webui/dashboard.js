@@ -88,6 +88,29 @@ $("refresh").addEventListener("click",()=>{refreshStatus();refreshHistory()});
 $("theme").addEventListener("click",()=>{const t=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=t;try{localStorage.setItem("pg-theme",t)}catch(e){}});
 try{document.documentElement.dataset.theme=localStorage.getItem("pg-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}catch(e){}
 for(const link of document.querySelectorAll(".nav"))link.addEventListener("click",()=>{for(const l of document.querySelectorAll(".nav"))l.classList.toggle("active",l===link)});
+let pairingRequest=0;
+async function fetchPairing(id,save=true){
+ const request=++pairingRequest;
+ const panel=$("script-fallback");
+ panel.hidden=true;$("script-text").value="";
+ $("client-message").textContent="Pobieranie konfiguratora…";
+ try{
+  const response=await fetch("/downloads/connect-client.ps1?id="+encodeURIComponent(id),{cache:"no-store",credentials:"same-origin",signal:AbortSignal.timeout(10000)});
+  if(!response.ok)throw Error("HTTP "+response.status);
+  const bytes=await response.arrayBuffer();
+  const script=new TextDecoder("utf-8").decode(bytes);
+  if(!script.startsWith("# PowerGuard client pairing."))throw Error("Serwer nie zwrócił konfiguratora");
+  if(request!==pairingRequest)return;
+  $("script-text").value=script;panel.hidden=false;
+  $("script-filename").textContent="connect-"+id+".ps1";
+  $("client-message").textContent="Konfigurator gotowy. Jeżeli przeglądarka blokuje pobieranie, skopiuj kod poniżej.";
+  if(save){
+   const url=URL.createObjectURL(new Blob([bytes],{type:"application/octet-stream"}));
+   const link=document.createElement("a");link.href=url;link.download="connect-"+id+".ps1";document.body.append(link);link.click();link.remove();
+   setTimeout(()=>URL.revokeObjectURL(url),30000);
+  }
+ }catch(e){if(request===pairingRequest)$("client-message").textContent="Nie udało się pobrać konfiguratora: "+e.message+". Sprawdź HTTPS i zalogowanie do panelu."}
+}
 async function refreshDevices(){
  try{
   const result=await get("/api/v1/devices");
@@ -96,7 +119,7 @@ async function refreshDevices(){
   if(!result.central)return;
   const body=$("device-body");body.replaceChildren();
   for(const d of result.devices){
-   const tr=create("tr");tr.append(create("td","",d.id+(d.reference?" (referencyjny)":"")),create("td","",d.role==="ups"?"UPS":"Klient"),create("td",d.connected?"event-online":"event-unknown",d.connected?"Online":"Brak kontaktu"),create("td","",d.role==="ups"?(labels[d.state]||labels.unknown):"Nie mierzono"),create("td","",date(d.last_seen)));const actions=create("td","client-actions");const download=create("a","","Konfigurator");download.href="/downloads/connect-client.ps1?id="+encodeURIComponent(d.id);download.download="";const rotate=create("button","","Nowy token"),remove=create("button","","Usuń");rotate.type=remove.type="button";rotate.addEventListener("click",()=>manageClient("rotate",d.id));remove.addEventListener("click",()=>manageClient("remove",d.id));actions.append(download,rotate,remove);tr.append(actions);body.append(tr)
+   const tr=create("tr");tr.append(create("td","",d.id+(d.reference?" (referencyjny)":"")),create("td","",d.role==="ups"?"UPS":"Klient"),create("td",d.connected?"event-online":"event-unknown",d.connected?"Online":"Brak kontaktu"),create("td","",d.role==="ups"?(labels[d.state]||labels.unknown):"Nie mierzono"),create("td","",date(d.last_seen)));const actions=create("td","client-actions");const download=create("a","","Konfigurator");download.href="/downloads/connect-client.ps1?id="+encodeURIComponent(d.id);download.download="";download.addEventListener("click",e=>{e.preventDefault();fetchPairing(d.id)});const rotate=create("button","","Nowy token"),remove=create("button","","Usuń");rotate.type=remove.type="button";rotate.addEventListener("click",()=>manageClient("rotate",d.id));remove.addEventListener("click",()=>manageClient("remove",d.id));actions.append(download,rotate,remove);tr.append(actions);body.append(tr)
   }
  }catch(e){if(!$("devices").hidden){$("device-body").replaceChildren();const tr=create("tr");const td=create("td","","Brak aktualnych danych o klientach");td.colSpan=6;tr.append(td);$("device-body").append(tr)}}
 }
@@ -111,12 +134,15 @@ async function manageClient(action,id,role){
   const result=await response.json();
   $("client-message").textContent=action==="remove"?"Klient usunięty. Historia pozostaje.":"Konfiguracja zapisana.";
   $("pairing-result").hidden=!result.token;$("new-token").value=result.token||"";
-  if(result.token)$("pairing-link").href="/downloads/connect-client.ps1?id="+encodeURIComponent(result.id);
+  if(result.token){$("pairing-link").href="/downloads/connect-client.ps1?id="+encodeURIComponent(result.id);$("pairing-link").dataset.id=result.id}
   if(action==="add")$("client-form").reset();
   await refreshDevices();
  }catch(e){$("client-message").textContent="Nie udało się zmienić konfiguracji: "+e.message}
  finally{managing=false}
 }
+$("pairing-link").addEventListener("click",e=>{e.preventDefault();fetchPairing($("pairing-link").dataset.id)});
+$("copy-script").addEventListener("click",async()=>{const field=$("script-text");try{await navigator.clipboard.writeText(field.value);$("client-message").textContent="Kod skopiowany."}catch(e){field.focus();field.select();$("client-message").textContent="Naciśnij Ctrl+C, aby skopiować kod."}});
+$("hide-script").addEventListener("click",()=>{pairingRequest++;$("script-text").value="";$("script-fallback").hidden=true});
 $("client-form").addEventListener("submit",e=>{e.preventDefault();manageClient("add",$("client-id").value,$("client-role").value)});
 $("copy-token").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("new-token").value)}catch(e){$("new-token").select();$("client-message").textContent="Skopiuj zaznaczony token ręcznie."}});
 $("hide-token").addEventListener("click",()=>{$("new-token").value="";$("pairing-result").hidden=true});
