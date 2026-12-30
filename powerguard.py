@@ -13,7 +13,11 @@ from pathlib import Path
 
 from providers.usb_megatec import inventory, read_usb, parse_usb_id
 
-VERSION = "0.1.0-alpha.4"
+from history import aggregate, csv_history, HOURS
+from urllib.parse import urlsplit, parse_qs
+
+VERSION = "0.1.0-alpha.5"
+ASSETS = Path(__file__).resolve().parent / "webui"
 
 def read_nut(host, port, name):
     if not name or not all(c.isalnum() or c in "_-" for c in name):
@@ -94,27 +98,61 @@ def main(argv=None, stop_event=None):
             stop_event.wait(5)
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path == "/api/v1/status":
+            url = urlsplit(self.path)
+            path = url.path
+            if path == "/api/v1/status":
                 with lock:
                     result = dict(current)
                 if time.time() - result.get("timestamp", 0) > 20:
                     result = {"state":"unknown","source":source,"timestamp":0,"error":"No fresh UPS data"}
-            elif self.path == "/api/v1/history":
+                result["version"] = VERSION
+            elif path == "/api/v1/history":
                 with sqlite3.connect(db) as con:
                     result = [json.loads(row[0]) for row in con.execute("SELECT payload FROM samples ORDER BY ts DESC LIMIT 720")]
-            elif self.path == "/":
-                self.send_response(200)
-                self.send_header("Content-Type","text/html; charset=utf-8")
-                self.end_headers()
-                self.wfile.write(b"""<!doctype html><meta charset=utf-8><title>PowerGuard</title><h1>PowerGuard alpha</h1><p>Read-only monitoring. USB is the default on Windows. Stop UPSilon before connecting.</p><pre id=s>Loading</pre><script>async function refresh(){try{let r=await fetch('/api/v1/status');document.getElementById('s').textContent=JSON.stringify(await r.json(),null,2)}catch(e){document.getElementById('s').textContent='Unavailable'}}refresh();setInterval(refresh,5000)</script>""")
+            elif path in ("/api/v1/summary", "/api/v1/export.csv"):
+                try:
+                    hours = int(parse_qs(url.query).get("hours", ["24"])[0])
+                    if hours not in HOURS:
+                        raise ValueError("Invalid range")
+                except ValueError:
+                    self.send_error(400, "Invalid range")
+                    return
+                try:
+                    if path.endswith(".csv"):
+                        body = csv_history(db, hours, int(time.time()))
+                        self.respond(body, "text/csv; charset=utf-8", "powerguard-history.csv")
+                        return
+                    result = aggregate(db, hours, int(time.time()))
+                except sqlite3.Error:
+                    self.send_error(503, "History unavailable")
+                    return
+            elif path in ("/", "/assets/dashboard.css", "/assets/dashboard.js"):
+                filename, mime = {
+                    "/": ("index.html", "text/html; charset=utf-8"),
+                    "/assets/dashboard.css": ("dashboard.css", "text/css; charset=utf-8"),
+                    "/assets/dashboard.js": ("dashboard.js", "application/javascript; charset=utf-8"),
+                }[path]
+                try:
+                    body = (ASSETS / filename).read_bytes()
+                except OSError:
+                    self.send_error(503, "Dashboard unavailable")
+                    return
+                self.respond(body, mime)
                 return
             else:
                 self.send_error(404)
                 return
             body = json.dumps(result).encode()
+            self.respond(body, "application/json")
+
+        def respond(self, body, mime, filename=None):
             self.send_response(200)
-            self.send_header("Content-Type","application/json")
+            self.send_header("Content-Type",mime)
             self.send_header("Cache-Control","no-store")
+            self.send_header("X-Content-Type-Options","nosniff")
+            self.send_header("Content-Security-Policy","default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+            if filename:
+                self.send_header("Content-Disposition",f'attachment; filename="{filename}"')
             self.send_header("Content-Length",str(len(body)))
             self.end_headers()
             self.wfile.write(body)

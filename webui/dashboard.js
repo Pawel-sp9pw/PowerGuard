@@ -1,0 +1,90 @@
+"use strict";
+const $=id=>document.getElementById(id);
+const defs=[
+["input.voltage","Napięcie wejściowe","V",1,"Zasilanie sieciowe"],
+["output.voltage","Napięcie wyjściowe","V",1,"Wyjście UPS"],
+["ups.load","Obciążenie","%",0,"Procent obciążenia UPS"],
+["battery.voltage","Napięcie akumulatora","V",1,"Odczyt urządzenia"],
+["input.frequency","Częstotliwość","Hz",1,"Zasilanie wejściowe"],
+["ups.temperature","Temperatura","°C",1,"Jeśli dostępny jest czujnik"],
+["battery.charge","Naładowanie","%",0,"Tylko pomiar raportowany"],
+["battery.runtime","Czas podtrzymania","min",1,"Szacunek raportowany przez UPS"]
+];
+const labels={online:"Zasilanie sieciowe",battery:"Praca na akumulatorze",unknown:"Stan nieznany"};
+const sources={usb:"USB",nut:"NUT",simulator:"Symulator"};
+let hours=24, historyData=null, historyBusy=false, historyAgain=false, statusBusy=false, status=null;
+function value(values,key){
+ const v=values||{}; let raw=v[key];
+ if(raw==null&&key==="battery.voltage")raw=v["battery.voltage.reported"];
+ if(raw==null&&key==="ups.temperature")raw=v["ups.temperature.reported"];
+ if(raw==null||String(raw).trim()==="")return null;
+ let n=Number(raw);if(!Number.isFinite(n))return null;
+ if(key==="ups.temperature"&&n===0&&v["ups.temperature"]==null)return null;
+ if(key==="battery.runtime")n/=60;
+ return n;
+}
+function fmt(n,d=1){return n==null?"—":new Intl.NumberFormat("pl-PL",{minimumFractionDigits:d,maximumFractionDigits:d}).format(n)}
+function date(ts){return ts?new Date(ts*1000).toLocaleString("pl-PL"):"—"}
+function create(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+function showMetrics(values){
+ const root=$("metrics");root.replaceChildren();
+ for(const [key,name,unit,digits,note] of defs){
+  const n=value(values,key);const card=create("article","metric-card");card.append(create("div","metric-name",name));
+  const num=create("div","metric-value",fmt(n,digits));if(n!==null)num.append(create("span",""," "+unit));card.append(num,create("div","metric-note",n===null?"Brak wiarygodnego odczytu":note));
+  if(key==="ups.load"&&n!==null){const meter=create("div","meter"),fill=create("i");fill.style.width=Math.max(0,Math.min(100,n))+"%";meter.append(fill);card.append(meter)}
+  root.append(card);
+ }
+}
+function showStatus(s,offline=false){
+ status=s;const state=Object.hasOwn(labels,s.state)?s.state:"unknown";document.querySelector(".status-card").dataset.state=state;
+ $("state").textContent=labels[state];$("symbol").textContent=state==="online"?"✓":state==="battery"?"⚡":"?";
+ $("state-note").textContent=offline?"Nie można połączyć się z PowerGuard.":s.source==="simulator"?"Tryb symulacji — nie jest to pomiar sprzętu.":state==="online"?"UPS raportuje pracę z sieci.":state==="battery"?"UPS raportuje zanik zasilania sieciowego.":"Brak potwierdzonego stanu zasilania.";
+ $("source").textContent=sources[s.source]||"—";$("last").textContent=date(s.timestamp);
+ const warning=$("warning");warning.hidden=!(offline||s.error||state==="unknown"||s.source==="simulator");warning.textContent=offline?"Brak połączenia z serwerem. Wartości bieżące są niedostępne.":s.error?"Komunikacja z UPS: "+s.error:s.source==="simulator"?"Dane symulowane — nie są pomiarami UPS.":"Nie można potwierdzić stanu UPS.";
+ const v=offline?{}:s.values||{};showMetrics(v);
+ const details=$("details");details.replaceChildren();
+ for(const [k,val] of [["Źródło",sources[s.source]],["USB VID:PID",v["usb.id"]],["Protokół",v["usb.protocol"]],["Flagi UPS",v["ups.status"]],["Bity MegaTec",v["megatec.status_bits"]],["Ostatni odczyt",date(s.timestamp)]]){
+ details.append(create("dt","",k),create("dd","",val||"—"));
+ }
+ $("raw").textContent=JSON.stringify(s,null,2);if(s.version)$("version").textContent="v"+s.version;
+}
+async function get(path){const r=await fetch(path,{cache:"no-store",signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error("HTTP "+r.status);return r.json()}
+async function refreshStatus(){if(statusBusy)return;statusBusy=true;try{showStatus(await get("/api/v1/status"))}catch(e){showStatus({state:"unknown",timestamp:0},true)}finally{statusBusy=false}}
+function svg(tag,attrs={},text){const e=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));if(text!=null)e.textContent=text;return e}
+function draw(){
+ const key=$("metric").value,def=defs.find(d=>d[0]===key), data=historyData?.metrics?.[key],chart=$("chart");chart.replaceChildren();
+ for(const k of ["min","avg","max"])$(k).textContent=data?.count?fmt(data[k],def[3])+" "+def[2]:"—";
+ $("count").textContent=data?.count?fmt(data.count,0):"0";
+ if(!data?.points?.length){chart.textContent="Brak pomiarów tego parametru w wybranym okresie.";return}
+ const W=900,H=245,L=65,R=20,T=14,B=35;
+ let lo=data.min,hi=data.max;const pad=Math.max((hi-lo)*.12,def[3]===0?1:.2);lo-=pad;hi+=pad;
+ const start=historyData.start,end=historyData.end;const x=t=>L+(t-start)/Math.max(1,end-start)*(W-L-R),y=n=>T+(hi-n)/(hi-lo)*(H-T-B);
+ const s=svg("svg",{viewBox:"0 0 "+W+" "+H,role:"img","aria-label":def[1]+" — "+fmt(data.min,def[3])+" do "+fmt(data.max,def[3])+" "+def[2]});
+ for(let i=0;i<5;i++){const n=hi-(hi-lo)*i/4,Y=y(n);s.append(svg("line",{x1:L,x2:W-R,y1:Y,y2:Y,class:"gridline"}),svg("text",{x:L-8,y:Y+4,"text-anchor":"end"},fmt(n,def[3])))}
+ for(let i=0;i<5;i++){let t=start+(end-start)*i/4,X=x(t);s.append(svg("text",{x:X,y:H-10,"text-anchor":i===0?"start":i===4?"end":"middle"},new Date(t*1000).toLocaleString("pl-PL",hours<=24?{hour:"2-digit",minute:"2-digit"}:{day:"2-digit",month:"2-digit"})))}
+ let d="",last=null;for(const p of data.points){const X=x(p.t),Y=y(p.avg);if(last===null||p.t-last>historyData.bucket*1.5)d+=" M "+X+" "+Y;else d+=" L "+X+" "+Y;last=p.t;if(p.min!==p.max)s.append(svg("line",{x1:X,x2:X,y1:y(p.min),y2:y(p.max),stroke:"var(--accent)","stroke-opacity":.28}));}
+ s.append(svg("path",{d,class:"trace"}));if(data.points.length===1){const p=data.points[0];s.append(svg("circle",{cx:x(p.t),cy:y(p.avg),r:3,class:"point"}))}chart.append(s);
+ $("chart-note").textContent="Średnie w przedziałach "+historyData.bucket+" s; pionowe odcinki pokazują minimum i maksimum. Luki oznaczają brak danych.";
+}
+function showEvents(){
+ const body=$("event-body");body.replaceChildren();
+ for(const e of (historyData?.events||[])){
+ const tr=create("tr");tr.append(create("td","",date(e.t)),create("td","event-"+e.state,labels[e.state]||labels.unknown),create("td","",sources[e.source]||"—"));body.append(tr)
+ }
+ $("events-note").textContent=body.children.length?(historyData.events_truncated?"Wyświetlono maksymalnie 200 ostatnich przejść.":"Zdarzenia wynikają z kolejnych próbek, a nie z osobnego rejestratora awarii."):"Brak wykrytych przejść stanów w tym okresie.";
+}
+async function refreshHistory(){
+ if(historyBusy){historyAgain=true;return}historyBusy=true;const requested=hours;
+ try{const data=await get("/api/v1/summary?hours="+requested);if(hours===requested){historyData=data;draw();showEvents()}}
+ catch(e){if(hours===requested){historyData=null;draw();showEvents();$("chart-note").textContent="Nie udało się pobrać historii."}}
+ finally{historyBusy=false;if(historyAgain){historyAgain=false;refreshHistory()}}
+}
+for(const [key,name] of defs){const o=create("option","",name);o.value=key;$("metric").append(o)}
+$("metric").addEventListener("change",draw);
+$("ranges").addEventListener("click",e=>{const b=e.target.closest("button[data-hours]");if(!b)return;hours=Number(b.dataset.hours);for(const btn of $("ranges").querySelectorAll("button"))btn.classList.toggle("selected",btn===b);historyData=null;$("chart-note").textContent="Pobieranie danych…";draw();showEvents();refreshHistory()});
+$("export").addEventListener("click",()=>{window.location.href="/api/v1/export.csv?hours="+hours});
+$("refresh").addEventListener("click",()=>{refreshStatus();refreshHistory()});
+$("theme").addEventListener("click",()=>{const t=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=t;try{localStorage.setItem("pg-theme",t)}catch(e){}});
+try{document.documentElement.dataset.theme=localStorage.getItem("pg-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}catch(e){}
+for(const link of document.querySelectorAll(".nav"))link.addEventListener("click",()=>{for(const l of document.querySelectorAll(".nav"))l.classList.toggle("active",l===link)});
+showMetrics({});refreshStatus();refreshHistory();setInterval(refreshStatus,5000);setInterval(refreshHistory,30000);

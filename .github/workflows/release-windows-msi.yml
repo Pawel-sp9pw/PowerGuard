@@ -23,7 +23,7 @@ jobs:
         run: |
           python -m pip install pyinstaller==6.12.0 hidapi==0.15.0 pywin32==310
           if ($LASTEXITCODE) { throw "Dependency installation failed" }
-          python -m PyInstaller --clean --noconfirm --onefile --hidden-import win32timezone --name PowerGuard windows_entry.py
+          python -m PyInstaller --clean --noconfirm --onefile --add-data 'webui:webui' --hidden-import win32timezone --name PowerGuard windows_entry.py
           if ($LASTEXITCODE) { throw "Packaging failed" }
       - name: Build MSI
         shell: pwsh
@@ -31,7 +31,7 @@ jobs:
           dotnet tool install --tool-path "$env:RUNNER_TEMP/wix" wix --version 5.0.2
           if ($LASTEXITCODE) { throw "WiX install failed" }
           New-Item -ItemType Directory -Force artifacts | Out-Null
-          & "$env:RUNNER_TEMP/wix/wix.exe" build install/windows/PowerGuard.wxs -arch x64 -b dist -o artifacts/PowerGuard-0.1.0-alpha.4-win-x64.msi
+          & "$env:RUNNER_TEMP/wix/wix.exe" build install/windows/PowerGuard.wxs -arch x64 -b dist -o artifacts/PowerGuard-0.1.0-alpha.5-win-x64.msi
           if ($LASTEXITCODE) { throw "MSI build failed" }
       - name: Test MSI installation and simulated monitoring
         shell: pwsh
@@ -55,6 +55,16 @@ jobs:
               Start-Sleep -Seconds 1
             }
             if (!$ready) { throw 'Installed service did not expose fresh status on port 8080' }
+            $page = Invoke-WebRequest http://127.0.0.1:8080/ -UseBasicParsing
+            if ($page.Content -notmatch 'Monitoring UPS') { throw 'Dashboard missing' }
+            foreach ($asset in @('dashboard.css','dashboard.js')) {
+              $response = Invoke-WebRequest "http://127.0.0.1:8080/assets/$asset" -UseBasicParsing
+              if ($response.StatusCode -ne 200 -or !$response.Content) { throw "Asset missing: $asset" }
+            }
+            $summary = Invoke-RestMethod 'http://127.0.0.1:8080/api/v1/summary?hours=1'
+            if ($null -eq $summary.metrics) { throw 'History summary missing' }
+            $csv = Invoke-WebRequest 'http://127.0.0.1:8080/api/v1/export.csv?hours=1' -UseBasicParsing
+            if ($csv.Content -notmatch 'timestamp_utc') { throw 'CSV export missing' }
             Stop-Service PowerGuard -ErrorAction Stop
             if ((Get-Service PowerGuard).Status -ne 'Stopped') { throw 'Service did not stop' }
             Start-Service PowerGuard -ErrorAction Stop
@@ -113,4 +123,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create v0.1.0-alpha.4 artifacts/*.msi artifacts/SHA256SUMS.txt --target "$GITHUB_SHA" --prerelease --title "PowerGuard v0.1.0-alpha.4" --notes "Windows x64 MSI now installs and starts a native auto-start PowerGuard Windows service. Start menu opens the dashboard. CI verifies service registration, HTTP readiness, stop/start and uninstall, HID enumeration and simulation. Experimental MegaTec USB, not tested with physical Lupus hardware. No automated shutdown. Unsigned alpha. Service uses LocalService and separate service-profile history. Close older manually running PowerGuard before upgrading."
+          gh release create v0.1.0-alpha.5 artifacts/*.msi artifacts/SHA256SUMS.txt --target "$GITHUB_SHA" --prerelease --title "PowerGuard v0.1.0-alpha.5" --notes "Polish responsive monitoring dashboard, live readings, charts with 1h to 30d range, history min/mean/max, power-state transitions, CSV export, USB diagnostics and dark mode. Existing Windows service and SQLite database preserved. Read-only; battery tests and shutdown not implemented. CI checks MSI installation, service and dashboard HTTP endpoints."
