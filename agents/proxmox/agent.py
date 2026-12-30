@@ -1,24 +1,21 @@
-"""Read-only agent. Never executes shutdown in this alpha."""
+"""Proxmox heartbeat-only agent; no power control in alpha."""
 import argparse
-import json
+import logging
 import time
-import urllib.request
+import sys
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
+from telemetry import send_sample
 
 def main():
-    p = argparse.ArgumentParser()
-    p.add_argument("--server", required=True)
-    args = p.parse_args()
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--config",required=True)
+    args=parser.parse_args()
     while True:
         try:
-            with urllib.request.urlopen(args.server.rstrip("/")+"/api/v1/status",timeout=5) as response:
-                sample=json.load(response)
-            state=sample.get("state","unknown")
-            if sample.get("source")=="simulator" or abs(time.time()-sample.get("timestamp",0))>30:
-                state="unknown"
-            print("PowerGuard:",state,"(monitor only)",flush=True)
-        except (OSError, ValueError, TypeError) as exc:
-            print("PowerGuard: unknown:",exc,flush=True)
+            send_sample(args.config,{"source":"client","state":"unknown","timestamp":int(time.time())})
+        except (OSError,ValueError,KeyError,TypeError):
+            logging.warning("Central heartbeat failed")
         time.sleep(5)
-
 if __name__=="__main__":
     main()
