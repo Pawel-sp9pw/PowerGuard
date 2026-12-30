@@ -9,6 +9,8 @@ id powerguard-agent >/dev/null 2>&1 || useradd --system --no-create-home --shell
 install -d -m 755 /opt/powerguard-agent
 install -d -m 750 -o root -g powerguard-agent /etc/powerguard-agent
 install -m 644 "$root/telemetry.py" /opt/powerguard-agent/telemetry.py
+install -m 644 "$root/local_rehearsal.py" /opt/powerguard-agent/local_rehearsal.py
+install -d -m 750 -o powerguard-agent -g powerguard-agent /var/lib/powerguard-agent
 install -d -m 755 /opt/powerguard-agent/agents/proxmox
 install -m 644 "$root/agents/proxmox/agent.py" /opt/powerguard-agent/agents/proxmox/agent.py
 # Config must use an absolute path for ca_file, readable by powerguard-agent.
@@ -25,6 +27,7 @@ Restart=always
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
+ReadWritePaths=/var/lib/powerguard-agent
 [Install]
 WantedBy=multi-user.target
 EOF

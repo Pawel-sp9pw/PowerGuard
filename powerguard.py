@@ -26,7 +26,10 @@ import urllib.error
 import hashlib
 from pairing import pairing_script
 
-VERSION = "0.1.0-alpha.7"
+import planner
+from local_rehearsal import Rehearsal
+
+VERSION = "0.1.0-alpha.8"
 ASSETS = Path(__file__).resolve().parent / "webui"
 
 def read_nut(host, port, name):
@@ -94,6 +97,7 @@ def main(argv=None, stop_event=None):
         con.execute("CREATE TABLE IF NOT EXISTS samples (ts INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
     lock = threading.Lock()
     registry_lock = threading.Lock()
+    rehearsal = Rehearsal(directory/"rehearsal.json")
     forwarding = {"ok":False,"error":"Brak konfiguracji serwera centralnego"}
     current = {"state":"unknown","source":source,"timestamp":0}
     stop_event = stop_event or threading.Event()
@@ -128,8 +132,10 @@ def main(argv=None, stop_event=None):
                     try:
                         cfg=central.read_config(args.forward_config)
                         target={"server":cfg.get("server"),"id":cfg.get("id")}
-                        send_sample(args.forward_config,sample)
-                        state={"ok":True,"timestamp":int(time.time()),**target}
+                        sample["rehearsal"]=rehearsal.status()
+                        reply=send_sample(args.forward_config,sample)
+                        rehearsal.accept(reply.get("plan"))
+                        state={"ok":True,"timestamp":int(time.time()),"rehearsal":rehearsal.status(),**target}
                     except urllib.error.HTTPError as exc:
                         state={"ok":False,"error":f"HTTP {exc.code}: "+{401:"Invalid client token or ID",400:"Invalid sample or clock difference",503:"Central database unavailable"}.get(exc.code,"Central rejected request"),**target}
                     except urllib.error.URLError as exc:
@@ -150,7 +156,7 @@ def main(argv=None, stop_event=None):
         def config(self):
             return central.effective_config(db,central.read_config(args.central_config))
         def do_POST(self):
-            if central_mode and self.path=="/api/v1/manage":
+            if central_mode and self.path in ("/api/v1/manage","/api/v1/policies","/api/v1/battery-tests"):
                 # Browser same-origin JSON only, plus administrator authorization.
                 if (not central.admin_ok(self.config(),self.headers.get("Authorization",""))
                     or self.headers.get("Origin")!="https://"+self.headers.get("Host","")
@@ -164,7 +170,17 @@ def main(argv=None, stop_event=None):
                         raise ValueError("Invalid request")
                     data=json.loads(self.rfile.read(length))
                     with registry_lock:
-                        result=central.manage(db,central.read_config(args.central_config),data.get("action"),data.get("id"),data.get("role"))
+                        if self.path=="/api/v1/manage":
+                            result=central.manage(db,central.read_config(args.central_config),data.get("action"),data.get("id"),data.get("role"))
+                        elif self.path=="/api/v1/policies":
+                            node=data.get("id")
+                            if not central.valid_id(node) or node not in self.config()["agents"]:
+                                raise ValueError("Unknown client")
+                            planner.set_policy(db,node,data.get("delay"),data.get("reserve"),data.get("duration"),data.get("stage"))
+                            result={"saved":True,"mode":"dry-run"}
+                        else:
+                            planner.add_test(db,data.get("result"),data.get("note"))
+                            result={"saved":True}
                     self.respond(json.dumps(result).encode(),"application/json")
                 except (ValueError,TypeError,AttributeError,KeyError):
                     self.send_error(400,"Invalid client or action")
@@ -186,13 +202,14 @@ def main(argv=None, stop_event=None):
                         self.send_error(401)
                         return
                     central.record(db,config,node,payload.get("sample"))
+                    plan=planner.agent_plan(db,config,node)
             except (ValueError,TypeError,AttributeError,KeyError):
                 self.send_error(400)
                 return
             except sqlite3.Error:
                 self.send_error(503)
                 return
-            self.respond(b'{"accepted":true,"mode":"monitor-only"}',"application/json")
+            self.respond(json.dumps({"accepted":True,"mode":"dry-run","plan":plan}).encode(),"application/json")
 
         def do_GET(self):
             url = urlsplit(self.path)
@@ -223,6 +240,10 @@ def main(argv=None, stop_event=None):
                 return
             if central_mode and path == "/api/v1/certificate":
                 result={"sha256":hashlib.sha256(Path(args.tls_cert).read_bytes()).hexdigest()}
+            elif central_mode and path == "/api/v1/policies":
+                result=planner.snapshot(db,self.config())
+            elif central_mode and path == "/api/v1/battery-tests":
+                result={"tests":planner.tests(db)}
             elif path == "/api/v1/devices":
                 result = {"central":central_mode,"devices":central.devices(db,self.config()) if central_mode else []}
             elif path == "/api/v1/status":

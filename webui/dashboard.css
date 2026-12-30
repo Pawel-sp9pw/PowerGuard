@@ -7,3 +7,5 @@
 [hidden]{display:none!important}.client-actions{display:flex;align-items:center;gap:8px}.client-actions button{padding:5px 8px}#client-form input,#new-token{font:inherit;color:inherit;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 12px}#new-token{width:min(420px,100%)}.panel a{color:var(--accent)}#pairing-result{margin-top:12px;padding:14px;background:var(--soft);border-radius:8px}#cert-hash{overflow-wrap:anywhere}#client-message{margin-top:10px}
 
 #script-fallback{margin-top:14px}#script-text{display:block;width:100%;margin:8px 0;font:12px monospace;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;resize:vertical}
+
+#policy-form input,#battery-form input{font:inherit;color:inherit;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px;width:100px}#battery-note{width:min(360px,100%)}#policy-form{margin-top:14px}#incident-status{font-weight:600;color:var(--accent)}

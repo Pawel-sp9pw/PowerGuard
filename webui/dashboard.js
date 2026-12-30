@@ -116,6 +116,8 @@ async function refreshDevices(){
   const result=await get("/api/v1/devices");
   $("devices").hidden=!result.central;
   $("clients-nav").hidden=!result.central;
+  $("plan-nav").hidden=!result.central;$("plan").hidden=!result.central;
+  if(result.central){const select=$("policy-client"),old=select.value;const ids=result.devices.map(d=>d.id);if(JSON.stringify(ids)!==JSON.stringify(Array.from(select.options,o=>o.value))){select.replaceChildren();for(const id of ids){const o=create("option","",id);o.value=id;select.append(o)}if(ids.includes(old))select.value=old;}refreshPlan();}
   if(!result.central)return;
   const body=$("device-body");body.replaceChildren();
   for(const d of result.devices){
@@ -147,4 +149,21 @@ $("client-form").addEventListener("submit",e=>{e.preventDefault();manageClient("
 $("copy-token").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("new-token").value)}catch(e){$("new-token").select();$("client-message").textContent="Skopiuj zaznaczony token ręcznie."}});
 $("hide-token").addEventListener("click",()=>{$("new-token").value="";$("pairing-result").hidden=true});
 get("/api/v1/devices").then(d=>{if(d.central)return get("/api/v1/certificate")}).then(c=>{if(c)$("cert-hash").textContent="SHA-256 certyfikatu (plik PEM): "+c.sha256}).catch(()=>{});
+let planData=null;
+const phases={idle:"Gotowy",waiting:"Odliczanie",due:"Termin wyłączenia (symulacja)",unconfigured:"Brak planu"};
+async function adminPost(path,data){const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json","X-PowerGuard-Admin":"1"},body:JSON.stringify(data)});if(!r.ok)throw Error("HTTP "+r.status);return r.json()}
+async function refreshPlan(){
+ try{
+  planData=await get("/api/v1/policies");
+  $("incident-status").textContent=planData.incident?"Zanik zasilania od "+date(planData.incident)+" · "+planData.elapsed+" s · DRY-RUN":"Brak aktywnego incydentu · DRY-RUN";
+  const body=$("policy-body");body.replaceChildren();
+  for(const p of planData.clients){const tr=create("tr");for(const v of [p.id,p.configured?p.stage:"—",p.configured?p.delay+" s":"—",p.reserve?p.reserve+" s":"Nieznana",phases[p.phase]+(p.remaining===null?"":" · "+p.remaining+" s"),p.agent_phase?phases[p.agent_phase]:"Brak"])tr.append(create("td","",String(v)));body.append(tr)}
+  $("policy-warnings").textContent=planData.warnings.join(" · ");
+ }catch(e){$("incident-status").textContent="Brak aktualnego planu"}
+}
+$("policy-client").addEventListener("change",()=>{const p=planData?.clients.find(p=>p.id===$("policy-client").value);if(p){for(const k of ["delay","reserve","duration","stage"])$("policy-"+k).value=p[k]}});
+$("policy-form").addEventListener("submit",async e=>{e.preventDefault();try{const data={id:$("policy-client").value};for(const k of ["delay","reserve","duration","stage"])data[k]=Number($("policy-"+k).value);await adminPost("/api/v1/policies",data);$("policy-message").textContent="Zapisano plan symulacji.";refreshPlan()}catch(e){$("policy-message").textContent="Błąd: sprawdź rezerwę i czasy. "+e.message}});
+async function refreshBattery(){try{const data=await get("/api/v1/battery-tests");const body=$("battery-body");body.replaceChildren();for(const t of data.tests){const tr=create("tr");tr.append(create("td","",date(t.ts)),create("td","",({pass:"Zaliczony",fail:"Nieudany",aborted:"Przerwany",observation:"Obserwacja"})[t.result]),create("td","",t.note));body.append(tr)}}catch(e){}}
+$("battery-form").addEventListener("submit",async e=>{e.preventDefault();try{await adminPost("/api/v1/battery-tests",{result:$("battery-result").value,note:$("battery-note").value});$("battery-note").value="";$("battery-message").textContent="Zapisano wynik.";refreshBattery()}catch(e){$("battery-message").textContent=e.message}});
+get("/api/v1/devices").then(d=>{if(d.central)refreshBattery()}).catch(()=>{});
 showMetrics({});refreshStatus();refreshHistory();refreshDevices();setInterval(refreshStatus,5000);setInterval(refreshDevices,5000);setInterval(refreshHistory,30000);
