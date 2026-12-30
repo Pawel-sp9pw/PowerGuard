@@ -34,7 +34,7 @@ class PowerGuardService(win32serviceutil.ServiceFramework):
             handler = RotatingFileHandler(directory / "service.log", maxBytes=1024*1024, backupCount=3, encoding="utf-8")
             logging.basicConfig(level=logging.INFO, handlers=[handler], format="%(asctime)s %(levelname)s %(message)s")
             logging.info("PowerGuard service starting; data at %s", directory)
-            main(["--data", str(directory), "--source", "usb"], stop_event=self.stop_event)
+            main(["--data", str(directory), "--source", "usb", "--forward-config", str(directory / "central-agent.json")], stop_event=self.stop_event)
             logging.info("PowerGuard service stopped")
         except Exception as exc:
             logging.exception("PowerGuard service failure")

@@ -11,7 +11,7 @@ const defs=[
 ["battery.runtime","Czas podtrzymania","min",1,"Szacunek raportowany przez UPS"]
 ];
 const labels={online:"Zasilanie sieciowe",battery:"Praca na akumulatorze",unknown:"Stan nieznany"};
-const sources={usb:"USB",nut:"NUT",simulator:"Symulator"};
+const sources={usb:"USB",nut:"NUT",simulator:"Symulator",remote:"Zdalny UPS",client:"Klient"};
 let hours=24, historyData=null, historyBusy=false, historyAgain=false, statusBusy=false, status=null;
 function value(values,key){
  const v=values||{}; let raw=v[key];
@@ -87,4 +87,15 @@ $("refresh").addEventListener("click",()=>{refreshStatus();refreshHistory()});
 $("theme").addEventListener("click",()=>{const t=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=t;try{localStorage.setItem("pg-theme",t)}catch(e){}});
 try{document.documentElement.dataset.theme=localStorage.getItem("pg-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}catch(e){}
 for(const link of document.querySelectorAll(".nav"))link.addEventListener("click",()=>{for(const l of document.querySelectorAll(".nav"))l.classList.toggle("active",l===link)});
-showMetrics({});refreshStatus();refreshHistory();setInterval(refreshStatus,5000);setInterval(refreshHistory,30000);
+async function refreshDevices(){
+ try{
+  const result=await get("/api/v1/devices");
+  $("devices").hidden=!result.central;
+  if(!result.central)return;
+  const body=$("device-body");body.replaceChildren();
+  for(const d of result.devices){
+   const tr=create("tr");tr.append(create("td","",d.id+(d.reference?" (referencyjny)":"")),create("td","",d.role==="ups"?"UPS":"Klient"),create("td",d.connected?"event-online":"event-unknown",d.connected?"Online":"Brak kontaktu"),create("td","",d.role==="ups"?(labels[d.state]||labels.unknown):"Nie mierzono"),create("td","",date(d.last_seen)));body.append(tr)
+  }
+ }catch(e){if(!$("devices").hidden){$("device-body").replaceChildren();const tr=create("tr");const td=create("td","","Brak aktualnych danych o klientach");td.colSpan=5;tr.append(td);$("device-body").append(tr)}}
+}
+showMetrics({});refreshStatus();refreshHistory();refreshDevices();setInterval(refreshStatus,5000);setInterval(refreshDevices,5000);setInterval(refreshHistory,30000);

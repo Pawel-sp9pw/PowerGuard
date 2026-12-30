@@ -1,4 +1,5 @@
 """History aggregation and CSV, using only existing recorded samples."""
+from contextlib import closing
 import csv
 import io
 import json
@@ -25,7 +26,7 @@ def numeric(values, key):
     return n / 60 if key == "battery.runtime" else n
 
 def samples(db, start, end):
-    with sqlite3.connect(db) as con:
+    with closing(sqlite3.connect(db)) as con:
         for ts, payload in con.execute("SELECT ts,payload FROM samples WHERE ts BETWEEN ? AND ? ORDER BY ts", (start,end)):
             try:
                 yield ts, json.loads(payload)

@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 import sqlite3
 import tempfile
@@ -14,7 +15,7 @@ class HistoryTests(unittest.TestCase):
     def test_history(self):
         with tempfile.TemporaryDirectory() as d:
             db=Path(d)/"history.db"
-            with sqlite3.connect(db) as con:
+            with closing(sqlite3.connect(db)) as con, con:
                 con.execute("CREATE TABLE samples (ts INTEGER PRIMARY KEY,payload TEXT NOT NULL)")
                 for ts,state,source,v in [(100,"online","usb",230),(105,"battery","usb",0),(110,"unknown","usb",999),(115,"online","simulator",300)]:
                     con.execute("INSERT INTO samples VALUES (?,?)",(ts,json.dumps({"state":state,"source":source,"values":{"input.voltage":v}})))

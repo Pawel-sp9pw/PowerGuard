@@ -16,7 +16,12 @@ from providers.usb_megatec import inventory, read_usb, parse_usb_id
 from history import aggregate, csv_history, HOURS
 from urllib.parse import urlsplit, parse_qs
 
-VERSION = "0.1.0-alpha.5"
+from contextlib import closing
+import ssl
+import central
+from telemetry import send_sample
+
+VERSION = "0.1.0-alpha.6"
 ASSETS = Path(__file__).resolve().parent / "webui"
 
 def read_nut(host, port, name):
@@ -60,6 +65,10 @@ def main(argv=None, stop_event=None):
     parser.add_argument("--nut-port", type=int, default=3493)
     parser.add_argument("--ups", default="lupus")
     parser.add_argument("--simulate", action="store_true")
+    parser.add_argument("--central-config")
+    parser.add_argument("--tls-cert")
+    parser.add_argument("--tls-key")
+    parser.add_argument("--forward-config")
     args = parser.parse_args(argv)
     if args.list_usb:
         print(json.dumps(inventory(), ensure_ascii=True))
@@ -70,7 +79,13 @@ def main(argv=None, stop_event=None):
     directory = Path(args.data)
     directory.mkdir(parents=True, exist_ok=True)
     db = directory / "history.db"
-    with sqlite3.connect(db) as con:
+    central_mode = bool(args.central_config)
+    if central_mode and (not args.tls_cert or not args.tls_key or args.simulate or args.forward_config):
+        parser.error("Central mode requires TLS certificate and key; no simulation/forwarding")
+    if central_mode:
+        central.read_config(args.central_config)
+        central.init_db(db)
+    with closing(sqlite3.connect(db)) as con, con:
         con.execute("CREATE TABLE IF NOT EXISTS samples (ts INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
     lock = threading.Lock()
     current = {"state":"unknown","source":source,"timestamp":0}
@@ -89,25 +104,76 @@ def main(argv=None, stop_event=None):
                 current.clear()
                 current.update(sample)
             try:
-                with sqlite3.connect(db) as con:
+                with closing(sqlite3.connect(db)) as con, con:
                     con.execute("INSERT OR REPLACE INTO samples VALUES (?,?)",(sample["timestamp"],json.dumps(sample)))
                     con.execute("DELETE FROM samples WHERE ts < ?",(sample["timestamp"]-30*86400,))
             except sqlite3.Error as exc:
                 import logging
                 logging.exception("History write failed")
             stop_event.wait(5)
+    def forward():
+        while not stop_event.is_set():
+            if args.forward_config and Path(args.forward_config).is_file():
+                with lock:
+                    sample = dict(current)
+                if sample.get("timestamp") and time.time()-sample["timestamp"]<=20 and source!="simulator":
+                    try:
+                        send_sample(args.forward_config,sample)
+                    except (OSError,ValueError,KeyError,TypeError):
+                        import logging
+                        logging.warning("Central telemetry delivery failed; will retry")
+            stop_event.wait(5)
     class Handler(BaseHTTPRequestHandler):
+        def config(self):
+            return central.read_config(args.central_config)
+        def do_POST(self):
+            if not central_mode or self.path!="/api/v1/telemetry":
+                self.send_error(404)
+                return
+            try:
+                length=int(self.headers.get("Content-Length","0"))
+                if not 0<length<=16384:
+                    raise ValueError("Invalid length")
+                payload=json.loads(self.rfile.read(length))
+                node=payload.get("id")
+                config=self.config()
+                if not central.valid_id(node) or not central.agent_ok(config,node,self.headers.get("Authorization","")):
+                    self.send_error(401)
+                    return
+                central.record(db,config,node,payload.get("sample"))
+            except (ValueError,TypeError,AttributeError,KeyError):
+                self.send_error(400)
+                return
+            except sqlite3.Error:
+                self.send_error(503)
+                return
+            self.respond(b'{"accepted":true,"mode":"monitor-only"}',"application/json")
+
         def do_GET(self):
             url = urlsplit(self.path)
             path = url.path
-            if path == "/api/v1/status":
-                with lock:
-                    result = dict(current)
-                if time.time() - result.get("timestamp", 0) > 20:
+            if path == "/healthz":
+                self.respond(b'{"ok":true}',"application/json")
+                return
+            if central_mode and not central.admin_ok(self.config(),self.headers.get("Authorization","")):
+                self.send_response(401)
+                self.send_header("WWW-Authenticate",'Basic realm="PowerGuard"')
+                self.end_headers()
+                return
+            if path == "/api/v1/devices":
+                result = {"central":central_mode,"devices":central.devices(db,self.config()) if central_mode else []}
+            elif path == "/api/v1/status":
+                if central_mode:
+                    result = central.reference_status(db,self.config())
+                else:
+                    with lock:
+                        result = dict(current)
+                if not central_mode and time.time() - result.get("timestamp", 0) > 20:
                     result = {"state":"unknown","source":source,"timestamp":0,"error":"No fresh UPS data"}
                 result["version"] = VERSION
+                result["central"] = central_mode
             elif path == "/api/v1/history":
-                with sqlite3.connect(db) as con:
+                with closing(sqlite3.connect(db)) as con, con:
                     result = [json.loads(row[0]) for row in con.execute("SELECT payload FROM samples ORDER BY ts DESC LIMIT 720")]
             elif path in ("/api/v1/summary", "/api/v1/export.csv"):
                 try:
@@ -158,14 +224,25 @@ def main(argv=None, stop_event=None):
             self.wfile.write(body)
     with ThreadingHTTPServer((args.bind,args.port),Handler) as httpd:
         httpd.timeout = 0.5
-        worker = threading.Thread(target=poll,daemon=True)
-        worker.start()
+        workers=[]
+        if central_mode:
+            context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version=ssl.TLSVersion.TLSv1_2
+            context.load_cert_chain(args.tls_cert,args.tls_key)
+            httpd.socket=context.wrap_socket(httpd.socket,server_side=True)
+        else:
+            workers.append(threading.Thread(target=poll,daemon=True))
+            if args.forward_config:
+                workers.append(threading.Thread(target=forward,daemon=True))
+        for worker in workers:
+            worker.start()
         try:
             while not stop_event.is_set():
                 httpd.handle_request()
         finally:
             stop_event.set()
-            worker.join(timeout=5)
+            for worker in workers:
+                worker.join(timeout=5)
 
 if __name__ == "__main__":
     main()
