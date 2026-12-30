@@ -1,0 +1,49 @@
+name: PowerGuard alpha release
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-alpha.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: python -m unittest discover -s tests
+      - run: python -m py_compile powerguard.py agents/proxmox/agent.py
+      - if: runner.os == 'Linux'
+        run: |
+          for f in install/lxc/*.sh; do bash -n "$f" || exit 1; done
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-ChildItem install/windows/*.ps1 | ForEach-Object {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors)
+            if ($errors.Count) { throw ($errors | Out-String) }
+          }
+  publish:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish initial prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET: ${{ github.sha }}
+        run: |
+          if gh release view v0.1.0-alpha.1 >/dev/null 2>&1; then
+            echo "Release already exists; not replacing it."
+            exit 0
+          fi
+          gh release create v0.1.0-alpha.1 --target "$TARGET" --prerelease --title "PowerGuard v0.1.0-alpha.1" --notes "Experimental read-only monitoring. Includes Windows and LXC deployment/update scripts, SQLite, HTTP API and a Proxmox monitoring agent. External NUT server required for real data. No direct USB driver or automated shutdown. CI checks source syntax and unit tests, not actual UPS hardware or deployment. Review scripts before execution; do not use in production."
