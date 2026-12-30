@@ -1,8 +1,11 @@
-# PowerGuard — v0.1.0-alpha.1
+# PowerGuard — v0.1.0-alpha.2
 
 Experimental cross-platform monitoring foundation. **No automatic shutdown, no HA orchestration, no direct USB driver yet.** A reference UPS is not a measurement of other batteries. Requires an external compatible NUT server; simulator only reports synthetic online status.
 
-## Windows
+## Windows x64 MSI
+Download the MSI and SHA256SUMS.txt from [Releases](https://github.com/Pawel-sp9pw/PowerGuard/releases). Verify SHA-256, then install. No separate Python or Git required. Launch PowerGuard from the Start menu; leave its console running and open http://127.0.0.1:8080. Default data: `%LOCALAPPDATA%\\PowerGuard\\data`. For simulation run `& "$env:ProgramFiles\\PowerGuard\\PowerGuard.exe" --simulate` in PowerShell instead. Close the console before installing a newer MSI; the per-user history remains. This unsigned alpha MSI is manual-start only, not a Windows service or automatic updater. It does not configure USB or NUT. Do not run simultaneously with the legacy scheduled-task installation.
+
+## Windows (alternative source installation)
 Install Python 3 system-wide and Git, clone this repository as administrator, then run:
 ```powershell
 .\install\windows\install.ps1 -Ref main -Simulate

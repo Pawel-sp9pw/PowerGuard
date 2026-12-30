@@ -11,7 +11,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "0.1.0-alpha.1"
+VERSION = "0.1.0-alpha.2"
 
 def read_nut(host, port, name):
     if not name or not all(c.isalnum() or c in "_-" for c in name):

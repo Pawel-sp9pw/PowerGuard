@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="PowerGuard" Manufacturer="PowerGuard" Version="0.1.2"
+           UpgradeCode="8E488E7E-6D22-4BB6-983D-0A9CC7BA8C38" Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer PowerGuard version is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="PowerGuard">
+        <Component Id="ServerExecutable" Guid="4E5ABF31-0B7D-41EB-B6F5-17C8F6A011AA" Bitness="always64">
+          <File Id="PowerGuardExe" Source="PowerGuard.exe" KeyPath="yes">
+            <Shortcut Id="LaunchPowerGuard" Directory="ProgramMenuFolder"
+                      Name="PowerGuard" Advertise="yes" WorkingDirectory="INSTALLFOLDER" />
+          </File>
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <Feature Id="Main" Title="PowerGuard monitoring server" Level="1">
+      <ComponentRef Id="ServerExecutable" />
+    </Feature>
+  </Package>
+</Wix>
