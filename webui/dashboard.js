@@ -124,6 +124,8 @@ async function refreshDevices(){
   const result=await get("/api/v1/devices");
   $("devices").hidden=!result.central;
   $("clients-nav").hidden=!result.central;
+  $("discharge-nav").hidden=!result.central;$("discharge").hidden=!result.central;
+  if(result.central)refreshDischarge();
   $("plan-nav").hidden=!result.central;$("plan").hidden=!result.central;
   if(result.central){const select=$("policy-client"),old=select.value;const ids=result.devices.map(d=>d.id);if(JSON.stringify(ids)!==JSON.stringify(Array.from(select.options,o=>o.value))){select.replaceChildren();for(const id of ids){const o=create("option","",id);o.value=id;select.append(o)}if(ids.includes(old))select.value=old;}refreshPlan();}
   if(!result.central)return;
@@ -176,4 +178,45 @@ $("battery-form").addEventListener("submit",async e=>{e.preventDefault();try{awa
 get("/api/v1/devices").then(d=>{if(d.central)refreshBattery()}).catch(()=>{});
 $("notify").addEventListener("click",async()=>{if(!("Notification" in window)){$("notification-status").textContent="Powiadomienia niedostępne w tej przeglądarce.";return}try{const p=await Notification.requestPermission();$("notification-status").textContent=p==="granted"?"Powiadomienia włączone przy otwartym panelu.":"Nie przyznano uprawnień."}catch(e){$("notification-status").textContent="Powiadomienia wymagają zaufanego HTTPS."}});
 $("check-updates").addEventListener("click",async()=>{try{const releases=await get("/api/v1/releases");$("update-status").textContent=releases.tag?"Najnowsze wydanie: "+releases.tag+" · Zainstalowana: "+(status?.version||"—")+(status?.central?" · Aktualizuj LXC jako administrator wg instrukcji.":" · Pobierz MSI z wydania."):"Nie znaleziono wydania.";if(releases.tag)$("release-link").href="https://github.com/Pawel-sp9pw/PowerGuard/releases/tag/"+encodeURIComponent(releases.tag)}catch(e){$("update-status").textContent="Nie udało się sprawdzić wydań: "+e.message}});
+let dischargeData=null, selectedRun=null, dischargeBusy=false;
+const dischargeReasons={no_transition:"Brak przejścia na baterię",telemetry_lost:"Utrata telemetrii",time_limit:"Limit czasu",manual_return:"Powrót sieci",battery_low:"Alarm niskiej baterii",voltage_limit:"Próg napięcia",invalid_reading:"Nieprawidłowy odczyt",cancelled:"Przerwany"};
+function dischargeGraph(run){
+ const root=$("discharge-chart");root.replaceChildren();
+ if(!run?.points?.length){root.textContent="Oczekiwanie na próbki pracy bateryjnej.";return}
+ const W=900,H=220,L=60,R=20,T=16,B=35,pts=run.points;
+ let lo=Math.min(...pts.map(p=>p.voltage)),hi=Math.max(...pts.map(p=>p.voltage));
+ const pad=Math.max(.15,(hi-lo)*.12);lo-=pad;hi+=pad;
+ const t0=run.start,end=Math.max(t0+15,pts[pts.length-1].ts);
+ const x=t=>L+(t-t0)/(end-t0)*(W-L-R),y=v=>T+(hi-v)/(hi-lo)*(H-T-B);
+ const s=svg("svg",{viewBox:"0 0 "+W+" "+H,role:"img","aria-label":"Napięcie akumulatora podczas testu"});
+ for(let i=0;i<5;i++){const v=hi-(hi-lo)*i/4,Y=y(v);s.append(svg("line",{x1:L,x2:W-R,y1:Y,y2:Y,class:"gridline"}),svg("text",{x:L-6,y:Y+4,"text-anchor":"end"},fmt(v,1)+" V"));const t=t0+(end-t0)*i/4;s.append(svg("text",{x:x(t),y:H-10,"text-anchor":"middle"},Math.round(t-t0)+" s"))}
+ let path="",last=null;for(const p of pts){path+=(last===null||p.ts-last>15?" M ":" L ")+x(p.ts)+" "+y(p.voltage);last=p.ts;}
+ s.append(svg("path",{d:path,class:"trace"}));if(pts.length===1)s.append(svg("circle",{cx:x(pts[0].ts),cy:y(pts[0].voltage),r:3,class:"point"}));root.append(s);
+}
+function displayDischarge(run){
+ $("discharge-seconds").textContent=run?.measured_seconds!=null?run.measured_seconds+" s":"—";
+ $("discharge-min").textContent=run?.min_voltage!=null?fmt(run.min_voltage,1)+" V":"—";
+ $("discharge-load").textContent=run?.mean_load!=null?fmt(run.mean_load,1)+" %":"—";
+ $("discharge-sag").textContent=run?.voltage_sag!=null?fmt(run.voltage_sag,1)+" V":"—";
+ $("discharge-estimate").textContent=run?.relative_runtime_pct!=null?"Względny czas do tego samego progu: "+fmt(run.relative_runtime_pct,1)+"% bazowego testu #"+run.baseline_id+". Historyczny szacunek czasu do progu: "+run.estimated_to_endpoint_seconds+" s, tylko przy porównywalnym obciążeniu.":"Brak wystarczających porównywalnych prób do prognozy i oceny degradacji.";
+ dischargeGraph(run)
+}
+async function refreshDischarge(){
+ if(dischargeBusy)return;dischargeBusy=true;
+ try{
+  dischargeData=await get("/api/v1/discharge");
+  const select=$("discharge-client"),ids=dischargeData.ups,old=select.value;
+  if(JSON.stringify(ids)!==JSON.stringify(Array.from(select.options,o=>o.value))){select.replaceChildren();for(const id of ids){const o=create("option","",id);o.value=id;select.append(o)}if(ids.includes(old))select.value=old}
+  const active=dischargeData.runs.find(r=>r.finish===null);
+  const el=$("discharge-state");el.className=active?.phase==="restore"?"notice":"notice neutral";
+  el.textContent=!active?"Brak aktywnego testu.":active.phase==="armed"?"Uzbrojono: przełącz UPS na baterię bezpiecznie, zachowując uziemienie. Oczekiwanie maks. 120 s.":active.phase==="restore"?"PRZYWRÓĆ ZASILANIE SIECIOWE TERAZ — "+(dischargeReasons[active.reason]||"przerwij test")+". Panel nie może przełączyć UPS.":"Praca na baterii — pozostało do limitu: "+Math.max(0,active.target-(dischargeData.now-active.start))+" s. Nadzoruj sprzęt.";
+  $("discharge-cancel").hidden=!active;$("discharge-form").querySelector("button").disabled=!!active;
+  displayDischarge(active||dischargeData.runs.find(r=>r.id===selectedRun)||dischargeData.runs[0]);
+  const body=$("discharge-history");body.replaceChildren();
+  for(const r of dischargeData.runs){const tr=create("tr");for(const v of [date(r.created)+" / "+r.node,r.finish===null?"W toku":(dischargeReasons[r.reason]||r.phase)+(r.invalid?" (nieważny)":""),r.measured_seconds===null?"—":r.measured_seconds+" s",r.mean_load===null?"—":fmt(r.mean_load,1)+"%",r.min_voltage===null?"—":fmt(r.min_voltage,1)+" V",r.relative_runtime_pct===null?"—":fmt(r.relative_runtime_pct,1)+"%"]){tr.append(create("td","",String(v)))}const td=create("td"),b=create("button","","Wykres");b.type="button";b.addEventListener("click",()=>{selectedRun=r.id;if(!active)displayDischarge(r)});td.append(b);tr.append(td);body.append(tr)}
+ }catch(e){$("discharge-state").textContent="Brak aktualnych danych testu. Jeśli UPS pracuje na baterii, przywróć sieć."; $("discharge-state").className="notice"}
+ finally{dischargeBusy=false}
+}
+$("discharge-form").addEventListener("submit",async e=>{e.preventDefault();const raw=$("discharge-cutoff").value;try{await adminPost("/api/v1/discharge",{action:"arm",id:$("discharge-client").value,target:Number($("discharge-target").value),cutoff:raw===""?null:Number(raw)});$("discharge-message").textContent="Pomiar uzbrojony."; $("discharge-confirm").checked=false;refreshDischarge()}catch(e){$("discharge-message").textContent="Nie można uzbroić: sprawdź stan sieci, aktualność pomiaru, obciążenie i próg. "+e.message}});
+$("discharge-cancel").addEventListener("click",async()=>{const r=dischargeData?.runs.find(r=>r.finish===null);if(!r)return;try{await adminPost("/api/v1/discharge",{action:"cancel",run_id:r.id});refreshDischarge()}catch(e){$("discharge-message").textContent="Przywróć zasilanie ręcznie. "+e.message}});
 showMetrics({});refreshStatus();refreshHistory();refreshDevices();setInterval(refreshStatus,5000);setInterval(refreshDevices,5000);setInterval(refreshHistory,30000);

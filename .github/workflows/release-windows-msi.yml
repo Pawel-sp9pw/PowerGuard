@@ -38,7 +38,7 @@ jobs:
           dotnet tool install --tool-path "$env:RUNNER_TEMP/wix" wix --version 5.0.2
           if ($LASTEXITCODE) { throw "WiX install failed" }
           New-Item -ItemType Directory -Force artifacts | Out-Null
-          & "$env:RUNNER_TEMP/wix/wix.exe" build install/windows/PowerGuard.wxs -arch x64 -b dist -o artifacts/PowerGuard-0.1.0-alpha.8-win-x64.msi
+          & "$env:RUNNER_TEMP/wix/wix.exe" build install/windows/PowerGuard.wxs -arch x64 -b dist -o artifacts/PowerGuard-0.1.0-alpha.9-win-x64.msi
           if ($LASTEXITCODE) { throw "MSI build failed" }
       - name: Test MSI installation and simulated monitoring
         shell: pwsh
@@ -131,4 +131,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create v0.1.0-alpha.8 artifacts/*.msi artifacts/SHA256SUMS.txt --target "$GITHUB_SHA" --prerelease --title "PowerGuard v0.1.0-alpha.8" --notes "Per-client emergency dry-run policies, persistent local countdown, battery test records, browser alerts, release check and Windows GUI pairing. No actual shutdown or electrical test commands. No automatic root update. Existing configuration and history retained."
+          gh release create v0.1.0-alpha.9 artifacts/*.msi artifacts/SHA256SUMS.txt --target "$GITHUB_SHA" --prerelease --title "PowerGuard v0.1.0-alpha.9" --notes "Supervised physical UPS discharge measurements, voltage chart, test history, measured lower-bound runtime and comparable-endpoint degradation trend. Manual mains transfer only for MEC/Fabula; no electrical control or automatic shutdown. Existing data retained."

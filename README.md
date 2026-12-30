@@ -1,4 +1,4 @@
-# PowerGuard — v0.1.0-alpha.8
+# PowerGuard — v0.1.0-alpha.9
 
 Experimental cross-platform monitoring foundation. **No automatic shutdown or HA orchestration yet.** A reference UPS is not a measurement of other batteries. Windows defaults to experimental native USB MegaTec Q1; Linux defaults to NUT. Simulator only reports synthetic online status.
 
@@ -42,3 +42,5 @@ Proxmox agent: see central installation guide. Heartbeat-only service; unknown, 
 No credentials belong in this repository. Hardware, installers and recovery behavior must be validated before production use.
 
 Alpha.8: Windows graphical pairing, client-specific dry-run power plans, persisted rehearsal countdown, manual battery test records, browser notifications and GitHub release checks. No actual shutdown, no automatic electrical tests, no privileged web updater.
+
+Alpha.9: supervised UPS discharge tests from the central panel. Manual transfer only on MEC/Fabula: NUT's Fabula transport does not document battery-test commands. Never scan USB descriptors. Use a noncritical load, preserve protective earth, remain at the equipment, restore mains when prompted or earlier. Stop prompts cannot physically restore power. Test duration is a measured lower bound; a historical estimate and relative runtime indicator require comparable endpoints and loads. Not battery capacity or SOH. No automatic shutdown.

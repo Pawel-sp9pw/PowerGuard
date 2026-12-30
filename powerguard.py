@@ -29,7 +29,9 @@ from pairing import pairing_script
 import planner
 from local_rehearsal import Rehearsal
 
-VERSION = "0.1.0-alpha.8"
+import battery_monitor
+
+VERSION = "0.1.0-alpha.9"
 ASSETS = Path(__file__).resolve().parent / "webui"
 
 def read_nut(host, port, name):
@@ -156,7 +158,7 @@ def main(argv=None, stop_event=None):
         def config(self):
             return central.effective_config(db,central.read_config(args.central_config))
         def do_POST(self):
-            if central_mode and self.path in ("/api/v1/manage","/api/v1/policies","/api/v1/battery-tests"):
+            if central_mode and self.path in ("/api/v1/manage","/api/v1/policies","/api/v1/battery-tests","/api/v1/discharge"):
                 # Browser same-origin JSON only, plus administrator authorization.
                 if (not central.admin_ok(self.config(),self.headers.get("Authorization",""))
                     or self.headers.get("Origin")!="https://"+self.headers.get("Host","")
@@ -178,6 +180,15 @@ def main(argv=None, stop_event=None):
                                 raise ValueError("Unknown client")
                             planner.set_policy(db,node,data.get("delay"),data.get("reserve"),data.get("duration"),data.get("stage"))
                             result={"saved":True,"mode":"dry-run"}
+                        elif self.path=="/api/v1/discharge":
+                            if data.get("action")=="arm":
+                                rid=battery_monitor.arm(db,self.config(),data.get("id"),data.get("target"),data.get("cutoff"))
+                                result={"saved":True,"id":rid}
+                            elif data.get("action")=="cancel" and type(data.get("run_id")) is int:
+                                battery_monitor.cancel(db,data["run_id"])
+                                result={"saved":True}
+                            else:
+                                raise ValueError("Invalid test action")
                         else:
                             planner.add_test(db,data.get("result"),data.get("note"))
                             result={"saved":True}
@@ -254,6 +265,8 @@ def main(argv=None, stop_event=None):
                 result={"sha256":hashlib.sha256(Path(args.tls_cert).read_bytes()).hexdigest()}
             elif central_mode and path == "/api/v1/policies":
                 result=planner.snapshot(db,self.config())
+            elif central_mode and path == "/api/v1/discharge":
+                result=battery_monitor.dashboard(db,self.config())
             elif central_mode and path == "/api/v1/battery-tests":
                 result={"tests":planner.tests(db)}
             elif path == "/api/v1/releases":
