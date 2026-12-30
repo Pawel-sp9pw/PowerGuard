@@ -46,6 +46,7 @@ function showStatus(s,offline=false){
  for(const [k,val] of [["Źródło",sources[s.source]],["USB VID:PID",v["usb.id"]],["Protokół",v["usb.protocol"]],["Flagi UPS",v["ups.status"]],["Bity MegaTec",v["megatec.status_bits"]],["Ostatni odczyt",date(s.timestamp)]]){
  details.append(create("dt","",k),create("dd","",val||"—"));
  }
+ if(s.forwarding){details.append(create("dt","","Serwer centralny"),create("dd","",s.forwarding.ok?"Połączony":s.forwarding.error||"Brak kontaktu"))}
  $("raw").textContent=JSON.stringify(s,null,2);if(s.version)$("version").textContent="v"+s.version;
 }
 async function get(path){const r=await fetch(path,{cache:"no-store",signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error("HTTP "+r.status);return r.json()}
@@ -91,11 +92,33 @@ async function refreshDevices(){
  try{
   const result=await get("/api/v1/devices");
   $("devices").hidden=!result.central;
+  $("clients-nav").hidden=!result.central;
   if(!result.central)return;
   const body=$("device-body");body.replaceChildren();
   for(const d of result.devices){
-   const tr=create("tr");tr.append(create("td","",d.id+(d.reference?" (referencyjny)":"")),create("td","",d.role==="ups"?"UPS":"Klient"),create("td",d.connected?"event-online":"event-unknown",d.connected?"Online":"Brak kontaktu"),create("td","",d.role==="ups"?(labels[d.state]||labels.unknown):"Nie mierzono"),create("td","",date(d.last_seen)));body.append(tr)
+   const tr=create("tr");tr.append(create("td","",d.id+(d.reference?" (referencyjny)":"")),create("td","",d.role==="ups"?"UPS":"Klient"),create("td",d.connected?"event-online":"event-unknown",d.connected?"Online":"Brak kontaktu"),create("td","",d.role==="ups"?(labels[d.state]||labels.unknown):"Nie mierzono"),create("td","",date(d.last_seen)));const actions=create("td","client-actions");const download=create("a","","Konfigurator");download.href="/downloads/connect-client.ps1?id="+encodeURIComponent(d.id);download.download="";const rotate=create("button","","Nowy token"),remove=create("button","","Usuń");rotate.type=remove.type="button";rotate.addEventListener("click",()=>manageClient("rotate",d.id));remove.addEventListener("click",()=>manageClient("remove",d.id));actions.append(download,rotate,remove);tr.append(actions);body.append(tr)
   }
- }catch(e){if(!$("devices").hidden){$("device-body").replaceChildren();const tr=create("tr");const td=create("td","","Brak aktualnych danych o klientach");td.colSpan=5;tr.append(td);$("device-body").append(tr)}}
+ }catch(e){if(!$("devices").hidden){$("device-body").replaceChildren();const tr=create("tr");const td=create("td","","Brak aktualnych danych o klientach");td.colSpan=6;tr.append(td);$("device-body").append(tr)}}
 }
+let managing=false;
+async function manageClient(action,id,role){
+ if(managing)return;
+ if(action!=="add"&&!confirm((action==="remove"?"Usunąć klienta ":"Unieważnić dotychczasowy token klienta ")+id+"?"))return;
+ managing=true;$("client-message").textContent="Zapisywanie…";
+ try{
+  const response=await fetch("/api/v1/manage",{method:"POST",headers:{"Content-Type":"application/json","X-PowerGuard-Admin":"1"},body:JSON.stringify({action,id,role})});
+  if(!response.ok)throw Error("HTTP "+response.status);
+  const result=await response.json();
+  $("client-message").textContent=action==="remove"?"Klient usunięty. Historia pozostaje.":"Konfiguracja zapisana.";
+  $("pairing-result").hidden=!result.token;$("new-token").value=result.token||"";
+  if(result.token)$("pairing-link").href="/downloads/connect-client.ps1?id="+encodeURIComponent(result.id);
+  if(action==="add")$("client-form").reset();
+  await refreshDevices();
+ }catch(e){$("client-message").textContent="Nie udało się zmienić konfiguracji: "+e.message}
+ finally{managing=false}
+}
+$("client-form").addEventListener("submit",e=>{e.preventDefault();manageClient("add",$("client-id").value,$("client-role").value)});
+$("copy-token").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("new-token").value)}catch(e){$("new-token").select();$("client-message").textContent="Skopiuj zaznaczony token ręcznie."}});
+$("hide-token").addEventListener("click",()=>{$("new-token").value="";$("pairing-result").hidden=true});
+get("/api/v1/devices").then(d=>{if(d.central)return get("/api/v1/certificate")}).then(c=>{if(c)$("cert-hash").textContent="SHA-256 certyfikatu (plik PEM): "+c.sha256}).catch(()=>{});
 showMetrics({});refreshStatus();refreshHistory();refreshDevices();setInterval(refreshStatus,5000);setInterval(refreshDevices,5000);setInterval(refreshHistory,30000);

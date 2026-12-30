@@ -1,4 +1,4 @@
-# PowerGuard — v0.1.0-alpha.6
+# PowerGuard — v0.1.0-alpha.7
 
 Experimental cross-platform monitoring foundation. **No automatic shutdown or HA orchestration yet.** A reference UPS is not a measurement of other batteries. Windows defaults to experimental native USB MegaTec Q1; Linux defaults to NUT. Simulator only reports synthetic online status.
 
@@ -25,6 +25,9 @@ For USB source installation install hidapi==0.15.0 system-wide first, then omit 
 
 ## Central PiMox / Proxmox ARM64 LXC
 See [central installation and agent pairing](docs/central-pimox.md). Central mode is HTTPS with local credentials; Windows remains a USB sensor and local fallback dashboard. No remote control yet.
+
+## Client management
+Central dashboard includes Klienci: add, rotate token, remove, download public certificate and a per-client pairing script. Existing CLI-registered clients are retained. The script contains the certificate, server address and ID but never the secret token. Verify certificate hash with the trusted server console. Local Windows status and diagnostics show forwarding results. No shutdown controls yet.
 
 ## Monitoring
 Polish responsive dashboard with live metrics, light/dark theme, selectable 1h–30d charts, min/mean/max, sampled state transitions, CSV export and diagnostics. Missing readings are not fabricated; raw zero temperature from the USB provider is treated as unavailable. Historical statistics exclude simulated and unknown readings. Export covers the selected time range; no credentials or control commands.

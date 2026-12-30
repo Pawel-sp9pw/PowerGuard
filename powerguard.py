@@ -21,7 +21,12 @@ import ssl
 import central
 from telemetry import send_sample
 
-VERSION = "0.1.0-alpha.6"
+import logging
+import urllib.error
+import hashlib
+from pairing import pairing_script
+
+VERSION = "0.1.0-alpha.7"
 ASSETS = Path(__file__).resolve().parent / "webui"
 
 def read_nut(host, port, name):
@@ -88,6 +93,8 @@ def main(argv=None, stop_event=None):
     with closing(sqlite3.connect(db)) as con, con:
         con.execute("CREATE TABLE IF NOT EXISTS samples (ts INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
     lock = threading.Lock()
+    registry_lock = threading.Lock()
+    forwarding = {"ok":False,"error":"Brak konfiguracji serwera centralnego"}
     current = {"state":"unknown","source":source,"timestamp":0}
     stop_event = stop_event or threading.Event()
     def poll():
@@ -117,16 +124,53 @@ def main(argv=None, stop_event=None):
                 with lock:
                     sample = dict(current)
                 if sample.get("timestamp") and time.time()-sample["timestamp"]<=20 and source!="simulator":
+                    target={}
                     try:
+                        cfg=central.read_config(args.forward_config)
+                        target={"server":cfg.get("server"),"id":cfg.get("id")}
                         send_sample(args.forward_config,sample)
-                    except (OSError,ValueError,KeyError,TypeError):
-                        import logging
-                        logging.warning("Central telemetry delivery failed; will retry")
+                        state={"ok":True,"timestamp":int(time.time()),**target}
+                    except urllib.error.HTTPError as exc:
+                        state={"ok":False,"error":f"HTTP {exc.code}: "+{401:"Invalid client token or ID",400:"Invalid sample or clock difference",503:"Central database unavailable"}.get(exc.code,"Central rejected request"),**target}
+                    except urllib.error.URLError as exc:
+                        state={"ok":False,"error":str(exc.reason)[:250],**target}
+                    except (OSError,ValueError,KeyError,TypeError) as exc:
+                        state={"ok":False,"error":str(exc)[:250],**target}
+                    with lock:
+                        if not state["ok"] and forwarding.get("error")!=state["error"]:
+                            logging.warning("Central telemetry: %s",state["error"])
+                        forwarding.clear()
+                        forwarding.update(state)
+            else:
+                with lock:
+                    forwarding.clear()
+                    forwarding.update(ok=False,error="Brak konfiguracji serwera centralnego")
             stop_event.wait(5)
     class Handler(BaseHTTPRequestHandler):
         def config(self):
-            return central.read_config(args.central_config)
+            return central.effective_config(db,central.read_config(args.central_config))
         def do_POST(self):
+            if central_mode and self.path=="/api/v1/manage":
+                # Browser same-origin JSON only, plus administrator authorization.
+                if (not central.admin_ok(self.config(),self.headers.get("Authorization",""))
+                    or self.headers.get("Origin")!="https://"+self.headers.get("Host","")
+                    or self.headers.get("X-PowerGuard-Admin")!="1"
+                    or self.headers.get_content_type()!="application/json"):
+                    self.send_error(403)
+                    return
+                try:
+                    length=int(self.headers.get("Content-Length","0"))
+                    if not 0<length<=4096:
+                        raise ValueError("Invalid request")
+                    data=json.loads(self.rfile.read(length))
+                    with registry_lock:
+                        result=central.manage(db,central.read_config(args.central_config),data.get("action"),data.get("id"),data.get("role"))
+                    self.respond(json.dumps(result).encode(),"application/json")
+                except (ValueError,TypeError,AttributeError,KeyError):
+                    self.send_error(400,"Invalid client or action")
+                except sqlite3.Error:
+                    self.send_error(503)
+                return
             if not central_mode or self.path!="/api/v1/telemetry":
                 self.send_error(404)
                 return
@@ -136,11 +180,12 @@ def main(argv=None, stop_event=None):
                     raise ValueError("Invalid length")
                 payload=json.loads(self.rfile.read(length))
                 node=payload.get("id")
-                config=self.config()
-                if not central.valid_id(node) or not central.agent_ok(config,node,self.headers.get("Authorization","")):
-                    self.send_error(401)
-                    return
-                central.record(db,config,node,payload.get("sample"))
+                with registry_lock:
+                    config=self.config()
+                    if not central.valid_id(node) or not central.agent_ok(config,node,self.headers.get("Authorization","")):
+                        self.send_error(401)
+                        return
+                    central.record(db,config,node,payload.get("sample"))
             except (ValueError,TypeError,AttributeError,KeyError):
                 self.send_error(400)
                 return
@@ -160,7 +205,25 @@ def main(argv=None, stop_event=None):
                 self.send_header("WWW-Authenticate",'Basic realm="PowerGuard"')
                 self.end_headers()
                 return
-            if path == "/api/v1/devices":
+            if central_mode and path in ("/downloads/powerguard.crt","/downloads/connect-client.ps1"):
+                cert=Path(args.tls_cert).read_bytes()
+                if path.endswith(".crt"):
+                    self.respond(cert,"application/x-pem-file","powerguard.crt")
+                    return
+                node=parse_qs(url.query).get("id",[""])[0]
+                if node not in self.config()["agents"]:
+                    self.send_error(404)
+                    return
+                try:
+                    script=pairing_script((ASSETS/"connect-client.ps1").read_text(encoding="utf-8"),self.headers.get("Host",""),node,cert)
+                except ValueError:
+                    self.send_error(400)
+                    return
+                self.respond(script,"application/octet-stream","connect-"+node+".ps1")
+                return
+            if central_mode and path == "/api/v1/certificate":
+                result={"sha256":hashlib.sha256(Path(args.tls_cert).read_bytes()).hexdigest()}
+            elif path == "/api/v1/devices":
                 result = {"central":central_mode,"devices":central.devices(db,self.config()) if central_mode else []}
             elif path == "/api/v1/status":
                 if central_mode:
@@ -170,6 +233,12 @@ def main(argv=None, stop_event=None):
                         result = dict(current)
                 if not central_mode and time.time() - result.get("timestamp", 0) > 20:
                     result = {"state":"unknown","source":source,"timestamp":0,"error":"No fresh UPS data"}
+                if not central_mode and args.forward_config:
+                    with lock:
+                        result["forwarding"]=dict(forwarding)
+                    if result["forwarding"].get("ok") and time.time()-result["forwarding"].get("timestamp",0)>20:
+                        result["forwarding"]["ok"]=False
+                        result["forwarding"]["error"]="Brak aktualnego potwierdzenia odbioru"
                 result["version"] = VERSION
                 result["central"] = central_mode
             elif path == "/api/v1/history":

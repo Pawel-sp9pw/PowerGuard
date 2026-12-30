@@ -38,9 +38,44 @@ def agent_ok(config,node,authorization):
 
 def init_db(db):
     with closing(sqlite3.connect(db)) as con, con:
+        con.execute("CREATE TABLE IF NOT EXISTS registry (id TEXT PRIMARY KEY, role TEXT NOT NULL, token_hash TEXT NOT NULL, removed INTEGER NOT NULL DEFAULT 0)")
         con.execute("CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY, ts INTEGER NOT NULL, payload TEXT NOT NULL)")
         con.execute("CREATE TABLE IF NOT EXISTS samples (ts INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
         con.execute("CREATE TABLE IF NOT EXISTS agent_samples (id TEXT NOT NULL, ts INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(id,ts))")
+
+def effective_config(db,config):
+    """Overlay managed entries over original root-owned config; no permission changes."""
+    out=dict(config)
+    entries=dict(config.get("agents",{}))
+    with closing(sqlite3.connect(db)) as con:
+        for node,role,token_hash,removed in con.execute("SELECT id,role,token_hash,removed FROM registry"):
+            if removed:
+                entries.pop(node,None)
+            else:
+                entries[node]={"role":role,"token_hash":token_hash}
+    out["agents"]=entries
+    return out
+
+def manage(db,base_config,action,node,role=None):
+    if not valid_id(node) or action not in ("add","rotate","remove"):
+        raise ValueError("Invalid action or client ID")
+    config=effective_config(db,base_config)
+    existing=config["agents"].get(node)
+    if action=="add":
+        if existing or role not in ("ups","client"):
+            raise ValueError("Client already exists or role is invalid")
+        if node==config["reference"] and role!="ups":
+            raise ValueError("Reference must have UPS role")
+    else:
+        if not existing:
+            raise ValueError("Client does not exist")
+        role=existing["role"]
+    token=secrets.token_urlsafe(32) if action!="remove" else None
+    with closing(sqlite3.connect(db)) as con, con:
+        con.execute("INSERT OR REPLACE INTO registry VALUES (?,?,?,?)",(node,role,digest(token) if token else "",int(action=="remove")))
+        # Invalidate current connectivity, but retain history.
+        con.execute("DELETE FROM agents WHERE id=?",(node,))
+    return {"id":node,"action":action,"token":token}
 
 def normalize(payload,role,now):
     if not isinstance(payload,dict):
