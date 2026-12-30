@@ -36,6 +36,11 @@ function showMetrics(values){
  }
 }
 function showStatus(s,offline=false){
+ if(status&&status.state!==s.state&&["battery","unknown","online"].includes(s.state)){
+   if("Notification" in window&&Notification.permission==="granted"&&s.source!=="simulator"){
+     try{new Notification("PowerGuard",{body:labels[s.state]||labels.unknown})}catch(e){}
+   }
+ }
  status=s;const state=Object.hasOwn(labels,s.state)?s.state:"unknown";document.querySelector(".status-card").dataset.state=state;
  $("state").textContent=labels[state];$("symbol").textContent=state==="online"?"✓":state==="battery"?"⚡":"?";
  $("state-note").textContent=offline?"Nie można połączyć się z PowerGuard.":s.source==="simulator"?"Tryb symulacji — nie jest to pomiar sprzętu.":state==="online"?"UPS raportuje pracę z sieci.":state==="battery"?"UPS raportuje zanik zasilania sieciowego.":"Brak potwierdzonego stanu zasilania.";
@@ -88,6 +93,9 @@ $("refresh").addEventListener("click",()=>{refreshStatus();refreshHistory()});
 $("theme").addEventListener("click",()=>{const t=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=t;try{localStorage.setItem("pg-theme",t)}catch(e){}});
 try{document.documentElement.dataset.theme=localStorage.getItem("pg-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}catch(e){}
 for(const link of document.querySelectorAll(".nav"))link.addEventListener("click",()=>{for(const l of document.querySelectorAll(".nav"))l.classList.toggle("active",l===link)});
+async function downloadPairingJSON(id){
+ try{const r=await fetch("/downloads/pairing.json?id="+encodeURIComponent(id),{cache:"no-store"});if(!r.ok)throw Error("HTTP "+r.status);const data=await r.json();const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="pair-"+id+".json";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);$("client-message").textContent="Plik parowania gotowy. Otwórz konfigurator z menu Start."}catch(e){$("client-message").textContent="Błąd pobierania: "+e.message}
+}
 let pairingRequest=0;
 async function fetchPairing(id,save=true){
  const request=++pairingRequest;
@@ -121,7 +129,7 @@ async function refreshDevices(){
   if(!result.central)return;
   const body=$("device-body");body.replaceChildren();
   for(const d of result.devices){
-   const tr=create("tr");tr.append(create("td","",d.id+(d.reference?" (referencyjny)":"")),create("td","",d.role==="ups"?"UPS":"Klient"),create("td",d.connected?"event-online":"event-unknown",d.connected?"Online":"Brak kontaktu"),create("td","",d.role==="ups"?(labels[d.state]||labels.unknown):"Nie mierzono"),create("td","",date(d.last_seen)));const actions=create("td","client-actions");const download=create("a","","Konfigurator");download.href="/downloads/connect-client.ps1?id="+encodeURIComponent(d.id);download.download="";download.addEventListener("click",e=>{e.preventDefault();fetchPairing(d.id)});const rotate=create("button","","Nowy token"),remove=create("button","","Usuń");rotate.type=remove.type="button";rotate.addEventListener("click",()=>manageClient("rotate",d.id));remove.addEventListener("click",()=>manageClient("remove",d.id));actions.append(download,rotate,remove);tr.append(actions);body.append(tr)
+   const tr=create("tr");tr.append(create("td","",d.id+(d.reference?" (referencyjny)":"")),create("td","",d.role==="ups"?"UPS":"Klient"),create("td",d.connected?"event-online":"event-unknown",d.connected?"Online":"Brak kontaktu"),create("td","",d.role==="ups"?(labels[d.state]||labels.unknown):"Nie mierzono"),create("td","",date(d.last_seen)));const actions=create("td","client-actions");const download=create("a","","Konfigurator");download.href="/downloads/connect-client.ps1?id="+encodeURIComponent(d.id);download.download="";download.addEventListener("click",e=>{e.preventDefault();fetchPairing(d.id)});const rotate=create("button","","Nowy token"),remove=create("button","","Usuń");rotate.type=remove.type="button";rotate.addEventListener("click",()=>manageClient("rotate",d.id));remove.addEventListener("click",()=>manageClient("remove",d.id));const jsonLink=create("button","","Parowanie GUI");jsonLink.type="button";jsonLink.addEventListener("click",()=>downloadPairingJSON(d.id));actions.append(jsonLink,download,rotate,remove);tr.append(actions);body.append(tr)
   }
  }catch(e){if(!$("devices").hidden){$("device-body").replaceChildren();const tr=create("tr");const td=create("td","","Brak aktualnych danych o klientach");td.colSpan=6;tr.append(td);$("device-body").append(tr)}}
 }
@@ -166,4 +174,6 @@ $("policy-form").addEventListener("submit",async e=>{e.preventDefault();try{cons
 async function refreshBattery(){try{const data=await get("/api/v1/battery-tests");const body=$("battery-body");body.replaceChildren();for(const t of data.tests){const tr=create("tr");tr.append(create("td","",date(t.ts)),create("td","",({pass:"Zaliczony",fail:"Nieudany",aborted:"Przerwany",observation:"Obserwacja"})[t.result]),create("td","",t.note));body.append(tr)}}catch(e){}}
 $("battery-form").addEventListener("submit",async e=>{e.preventDefault();try{await adminPost("/api/v1/battery-tests",{result:$("battery-result").value,note:$("battery-note").value});$("battery-note").value="";$("battery-message").textContent="Zapisano wynik.";refreshBattery()}catch(e){$("battery-message").textContent=e.message}});
 get("/api/v1/devices").then(d=>{if(d.central)refreshBattery()}).catch(()=>{});
+$("notify").addEventListener("click",async()=>{if(!("Notification" in window)){$("notification-status").textContent="Powiadomienia niedostępne w tej przeglądarce.";return}try{const p=await Notification.requestPermission();$("notification-status").textContent=p==="granted"?"Powiadomienia włączone przy otwartym panelu.":"Nie przyznano uprawnień."}catch(e){$("notification-status").textContent="Powiadomienia wymagają zaufanego HTTPS."}});
+$("check-updates").addEventListener("click",async()=>{try{const releases=await get("/api/v1/releases");$("update-status").textContent=releases.tag?"Najnowsze wydanie: "+releases.tag+" · Zainstalowana: "+(status?.version||"—")+(status?.central?" · Aktualizuj LXC jako administrator wg instrukcji.":" · Pobierz MSI z wydania."):"Nie znaleziono wydania.";if(releases.tag)$("release-link").href="https://github.com/Pawel-sp9pw/PowerGuard/releases/tag/"+encodeURIComponent(releases.tag)}catch(e){$("update-status").textContent="Nie udało się sprawdzić wydań: "+e.message}});
 showMetrics({});refreshStatus();refreshHistory();refreshDevices();setInterval(refreshStatus,5000);setInterval(refreshDevices,5000);setInterval(refreshHistory,30000);

@@ -10,8 +10,12 @@ if __name__ == "__main__":
     if args == ["--service"]:
         from windows_service import dispatch
         dispatch()
+    elif args == ["--configure"]:
+        from windows_config_gui import launch
+        launch()
     elif not args:
-        webbrowser.open("http://127.0.0.1:8080")
+        from windows_config_gui import home
+        home()
     else:
         if not any(arg == "--data" or arg.startswith("--data=") for arg in args):
             directory = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "PowerGuard" / "data"

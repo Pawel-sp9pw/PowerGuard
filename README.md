@@ -1,4 +1,4 @@
-# PowerGuard — v0.1.0-alpha.7
+# PowerGuard — v0.1.0-alpha.8
 
 Experimental cross-platform monitoring foundation. **No automatic shutdown or HA orchestration yet.** A reference UPS is not a measurement of other batteries. Windows defaults to experimental native USB MegaTec Q1; Linux defaults to NUT. Simulator only reports synthetic online status.
 
@@ -40,3 +40,5 @@ Proxmox agent: see central installation guide. Heartbeat-only service; unknown, 
 `python3 -m unittest discover -s tests`
 
 No credentials belong in this repository. Hardware, installers and recovery behavior must be validated before production use.
+
+Alpha.8: Windows graphical pairing, client-specific dry-run power plans, persisted rehearsal countdown, manual battery test records, browser notifications and GitHub release checks. No actual shutdown, no automatic electrical tests, no privileged web updater.

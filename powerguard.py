@@ -222,7 +222,7 @@ def main(argv=None, stop_event=None):
                 self.send_header("WWW-Authenticate",'Basic realm="PowerGuard"')
                 self.end_headers()
                 return
-            if central_mode and path in ("/downloads/powerguard.crt","/downloads/connect-client.ps1"):
+            if central_mode and path in ("/downloads/powerguard.crt","/downloads/connect-client.ps1","/downloads/pairing.json"):
                 cert=Path(args.tls_cert).read_bytes()
                 if path.endswith(".crt"):
                     self.respond(cert,"application/x-pem-file","powerguard.crt")
@@ -230,6 +230,18 @@ def main(argv=None, stop_event=None):
                 node=parse_qs(url.query).get("id",[""])[0]
                 if node not in self.config()["agents"]:
                     self.send_error(404)
+                    return
+                if path.endswith(".json"):
+                    import base64
+                    from pairing import pairing_script as validate_origin
+                    host=self.headers.get("Host","")
+                    try:
+                        validate_origin("",host,node,cert)
+                    except ValueError:
+                        self.send_error(400)
+                        return
+                    body=json.dumps({"server":"https://"+host,"id":node,"certificate":base64.b64encode(cert).decode("ascii")}).encode()
+                    self.respond(body,"application/json","pair-"+node+".json")
                     return
                 try:
                     script=pairing_script((ASSETS/"connect-client.ps1").read_text(encoding="utf-8"),self.headers.get("Host",""),node,cert)
@@ -244,6 +256,18 @@ def main(argv=None, stop_event=None):
                 result=planner.snapshot(db,self.config())
             elif central_mode and path == "/api/v1/battery-tests":
                 result={"tests":planner.tests(db)}
+            elif path == "/api/v1/releases":
+                try:
+                    import urllib.request
+                    import re
+                    req=urllib.request.Request("https://api.github.com/repos/Pawel-sp9pw/PowerGuard/releases",headers={"User-Agent":"PowerGuard","Accept":"application/vnd.github+json"})
+                    with urllib.request.urlopen(req,timeout=5) as response:
+                        releases=json.load(response)
+                    tags=[x["tag_name"] for x in releases if not x.get("draft") and re.fullmatch(r"v\d+\.\d+\.\d+(?:-alpha\.\d+)?",x.get("tag_name",""))]
+                    result={"tag":tags[0] if tags else None}
+                except (OSError,ValueError,KeyError,TypeError):
+                    self.send_error(503,"GitHub unavailable")
+                    return
             elif path == "/api/v1/devices":
                 result = {"central":central_mode,"devices":central.devices(db,self.config()) if central_mode else []}
             elif path == "/api/v1/status":
